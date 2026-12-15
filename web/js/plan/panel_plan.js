@@ -1,0 +1,638 @@
+// Step 4: PV planning. Tabs: modules (formations), buildings (extruded new buildings with roofs),
+// layers & blueprints (overlay plans, align with reference points).
+import { t, addStrings } from '../i18n.js';
+import { el, toast, errToast, fmt, confirmDlg, field, modal, prompt } from '../ui.js';
+import { post, put, api } from '../api.js';
+import { MODULE_TEMPLATES, SURFACE_COLORS } from './data.js';
+import { layout, optimizeOffset } from './layout.js';
+import { defaultBuilding, topOf, roofHeightAt, ROOF_TYPES } from './buildings.js';
+import { xy2st, pip, uid, centroid, clipHalf, polyArea, dist2, longestEdgeAngle, D2R, R2D, st2xyz } from './geom.js';
+import { pathPoly } from './view2d.js';
+import { surfaceAt, obstacleTool, obstacleCard } from './panel_surfaces.js';
+
+addStrings({
+  pl_modules: ['Modules', 'Module'], pl_buildings: ['Buildings', 'Gebäude'], pl_layers: ['Layers', 'Ebenen'],
+  pl_fill_sel: ['Fill selected surface', 'Ausgewählte Fläche belegen'], pl_fill_area: ['Draw module area', 'Modulfeld zeichnen'],
+  pl_fill_all: ['Fill all suitable surfaces', 'Alle geeigneten Flächen belegen'],
+  pl_fill_hint: ['Select a surface (click on it) or draw an area on a surface.', 'Eine Fläche anklicken oder ein Feld auf einer Fläche zeichnen.'],
+  pl_area_hint: ['Draw the module area on a surface.', 'Modulfeld auf einer Fläche zeichnen.'],
+  pl_formations: ['Module arrays', 'Modulfelder'], pl_none: ['No modules planned yet.', 'Noch keine Module geplant.'],
+  pl_total: ['Total', 'Gesamt'], pl_module: ['Module', 'Modul'], pl_mount: ['Mounting system', 'Montagesystem'],
+  pl_orient: ['Orientation', 'Ausrichtung'], portrait: ['Portrait', 'Hochkant'], landscape: ['Landscape', 'Quer'],
+  pl_tilt: ['Module tilt', 'Modulneigung'], pl_az: ['Facing (azimuth)', 'Ausrichtung (Azimut)'], pl_angle: ['Row angle', 'Reihenwinkel'],
+  pl_rowgap: ['Row gap', 'Reihenabstand'], pl_colgap: ['Module gap', 'Modulabstand'], pl_edgegap: ['Edge distance', 'Randabstand'],
+  pl_obgap: ['Distance to obstacles', 'Abstand zu Hindernissen'], pl_wide: ['Modules per table (0 = endless)', 'Module pro Tisch (0 = endlos)'],
+  pl_tablegap: ['Gap between tables', 'Abstand zwischen Tischen'], pl_high: ['Module rows per table', 'Modulreihen pro Tisch'],
+  pl_standoff: ['Height above surface', 'Höhe über Fläche'], pl_target: ['Limit to power (0 = off)', 'Auf Leistung begrenzen (0 = aus)'],
+  pl_shade_angle: ['Limit sun angle (auto gap)', 'Grenz-Sonnenwinkel (Auto-Abstand)'], pl_auto: ['auto', 'auto'],
+  pl_align: ['Align to edge', 'An Kante ausrichten'], pl_rot90: ['Rotate 90°', 'Um 90° drehen'],
+  pl_edit_mods: ['Add / remove single modules', 'Einzelne Module entfernen / hinzufügen'],
+  pl_edit_hint: ['Click modules to remove or restore them (dashed = removed). Drag a box to remove many, Shift + box restores. Esc ends.', 'Module anklicken zum Entfernen oder Wiederherstellen (gestrichelt = entfernt). Rahmen ziehen entfernt viele, Umschalt + Rahmen stellt wieder her. Esc beendet.'],
+  pl_split: ['Split', 'Teilen'], pl_split_hint: ['Draw a line across the array to split it.', 'Linie quer durch das Feld ziehen, um es zu teilen.'],
+  pl_combine: ['Combine with…', 'Verbinden mit…'], pl_combine_none: ['No other array on this surface.', 'Kein anderes Feld auf dieser Fläche.'],
+  pl_reset_pos: ['Best position', 'Beste Position'], pl_restore_all: ['Restore removed modules', 'Entfernte Module wiederherstellen'],
+  pl_delete_f: ['Delete array', 'Feld löschen'], pl_dup: ['Duplicate', 'Duplizieren'],
+  pl_save_mount: ['Save as mounting preset', 'Als Montage-Vorlage speichern'], pl_new_module: ['New / edit module…', 'Modul anlegen / bearbeiten…'],
+  pl_new_mount: ['New / edit mounting system…', 'Montagesystem anlegen / bearbeiten…'],
+  pl_count: ['{n} modules · {kwp} kWp', '{n} Module · {kwp} kWp'], pl_removed: ['{n} removed', '{n} entfernt'],
+  pl_del_hint: ['Del removes the clicked module. Q / E rotate (Shift: 15°). Arrow keys or drag move the array.', 'Entf entfernt das angeklickte Modul. Q / E drehen (Umschalt: 15°). Pfeiltasten oder Ziehen verschieben das Feld.'],
+  pl_surface: ['Surface', 'Fläche'], pl_mount_mismatch: ['This mounting system is not meant for this surface type.', 'Dieses Montagesystem ist für diesen Flächentyp nicht vorgesehen.'],
+  pl_filled: ['{n} arrays created', '{n} Felder angelegt'],
+  pl_draw_rect: ['Rectangle', 'Rechteck'], pl_draw_poly: ['Polygon', 'Polygon'], pl_stack: ['Add storey / structure on top', 'Aufbau / Geschoss obendrauf'],
+  pl_build_hint: ['Draw a new building. Drawing inside an existing building stacks it on top.', 'Neues Gebäude zeichnen. Innerhalb eines bestehenden Gebäudes wird es obendrauf gesetzt.'],
+  pl_base: ['Base height', 'Grundhöhe'], pl_height: ['Eave height above base', 'Traufhöhe über Grund'], pl_roof: ['Roof', 'Dach'],
+  pl_pitch: ['Roof pitch', 'Dachneigung'], pl_dir: ['Main roof faces (azimuth)', 'Hauptdachfläche zeigt nach (Azimut)'], pl_parapet: ['Parapet', 'Attika'],
+  pl_teeth: ['Number of sheds', 'Anzahl Sheds'], pl_texture: ['Roof texture', 'Dachtextur'], pl_color: ['Colour', 'Farbe'],
+  tex_ortho: ['From orthophoto', 'Aus Orthofoto'], tex_color: ['Plain colour', 'Einfarbig'],
+  roof_flat: ['Flat roof', 'Flachdach'], roof_mono: ['Mono-pitch (Pultdach)', 'Pultdach'], roof_gable: ['Gable (Satteldach)', 'Satteldach'],
+  roof_hip: ['Hip (Walmdach)', 'Walmdach'], roof_tent: ['Pyramid (Zeltdach)', 'Zeltdach'], roof_shed: ['Saw-tooth (Sheddach)', 'Sheddach'],
+  pl_del_b: ['Delete building', 'Gebäude löschen'], pl_b_none: ['No planned buildings.', 'Keine geplanten Gebäude.'],
+  pl_b_faces: ['Its roof and wall faces can be filled with modules like any other surface.', 'Dach- und Wandflächen lassen sich wie jede andere Fläche mit Modulen belegen.'],
+  pl_rotate_b: ['Rotate', 'Drehen'], pl_fill_roof: ['Fill roof with modules', 'Dach mit Modulen belegen'],
+  ly_raster: ['Orthophoto', 'Orthofoto'], ly_basemap: ['Satellite image', 'Satellitenbild'], ly_model: ['3D model', '3D-Modell'],
+  ly_surfaces: ['Surfaces', 'Flächen'], ly_buildings: ['Planned buildings', 'Geplante Gebäude'], ly_modules: ['Modules', 'Module'], ly_blueprints: ['Blueprints', 'Pläne'],
+  bp_add: ['Import blueprint (PDF, PNG, JPG)…', 'Plan importieren (PDF, PNG, JPG)…'], bp_page: ['PDF page', 'PDF-Seite'],
+  bp_align: ['Align with reference points', 'Mit Passpunkten ausrichten'],
+  bp_align_hint: ['Pair {n}: click a point on the blueprint, then the same point on the orthophoto. Two or more pairs, then Enter. Esc cancels.', 'Paar {n}: Punkt auf dem Plan klicken, dann denselben Punkt im Orthofoto. Zwei oder mehr Paare, dann Enter. Esc bricht ab.'],
+  bp_aligned: ['Blueprint aligned. Mean residual {r} m.', 'Plan ausgerichtet. Mittlere Abweichung {r} m.'],
+  bp_x: ['Position east', 'Position Ost'], bp_y: ['Position north', 'Position Nord'], bp_rot: ['Rotation', 'Drehung'], bp_scale: ['Scale', 'Maßstab'],
+  bp_scale_line: ['Set scale from a known distance', 'Maßstab über bekannte Strecke'], bp_known: ['Real distance of the line', 'Tatsächliche Länge der Linie'],
+  bp_opacity: ['Opacity', 'Deckkraft'], bp_delete: ['Delete blueprint', 'Plan löschen'], bp_fine: ['Fine-tune: drag it, arrow keys move (Shift ×10), Q / E rotate.', 'Feinjustage: ziehen, Pfeiltasten verschieben (Umschalt ×10), Q / E drehen.'],
+  lib_module: ['Module', 'Modul'], lib_mount: ['Mounting system', 'Montagesystem'], lib_template: ['Start from', 'Vorlage'],
+  lib_maker: ['Manufacturer', 'Hersteller'], lib_pstc: ['Power (STC)', 'Leistung (STC)'], lib_w: ['Width (short side)', 'Breite (kurze Seite)'], lib_h: ['Height (long side)', 'Höhe (lange Seite)'],
+  lib_gamma: ['Temperature coeff. Pmax', 'Temperaturkoeff. Pmax'], lib_bifi: ['Bifaciality', 'Bifazialität'], lib_eff: ['Efficiency', 'Wirkungsgrad'],
+  lib_kg: ['Weight', 'Gewicht'], lib_type: ['Type', 'Typ'], lib_u0: ['Heat loss U0', 'Wärmeverlust U0'], lib_u1: ['Heat loss U1 (wind)', 'Wärmeverlust U1 (Wind)'],
+  lib_saved: ['Saved to the library. It is available in all projects.', 'In der Bibliothek gespeichert. Steht in allen Projekten zur Verfügung.'],
+  lib_delete: ['Delete from library', 'Aus Bibliothek löschen'],
+  type_parallel: ['Parallel to the surface', 'Parallel zur Fläche'], type_south: ['Tilted, one direction', 'Aufgeständert, eine Richtung'], type_eastwest: ['Tilted, east/west pairs', 'Aufgeständert, Ost/West-Paare'],
+  pl_next: ['Continue: simulation', 'Weiter: Simulation'],
+});
+
+let tab = 'modules';
+export function init(ctx) {
+  ctx.overlays.length = 0;
+  ctx.overlays.push((g, v) => {   // labels of arrays
+    if (v.scale < 2.5) return;
+    g.font = '11px sans-serif'; g.textAlign = 'center';
+    for (const f of ctx.store.plan.formations) {
+      const L = ctx.layoutOf(f); if (!L || !L.cells.length) continue;
+      const c = centroid(L.cells.map(q => q.center));
+      const [x, y] = v.w2s(c[0], c[1]);
+      const txt = `${f.name} · ${L.cells.length} · ${fmt(L.cells.length * L.mod.pstc / 1000, 1)} kWp`;
+      g.fillStyle = 'rgba(10,14,20,.75)'; const w = g.measureText(txt).width + 10; g.fillRect(x - w / 2, y - 9, w, 16);
+      g.fillStyle = '#fff'; g.fillText(txt, x, y + 3);
+    }
+    g.textAlign = 'start';
+  });
+}
+export function unmount(ctx) { ctx.overlays.length = 0; }
+
+// ---------- formations ----------
+function defaultMountFor(ctx, S) {
+  const P = ctx.store.plan;
+  let id = P.defaults.mount[S.cls] || 'gen-parallel';
+  if (S.cls === 'roof' && S.tilt < 7) id = P.defaults.mount.flat_roof;
+  if (S.cls === 'flat_roof' && S.tilt >= 7) id = P.defaults.mount.roof;
+  return id;
+}
+// row direction for tilted tables: perpendicular to the longest edge, the side closest to the wanted azimuth (grid deg)
+function edgeAzimuth(S, want) {
+  const a = longestEdgeAngle(S.outline.map(p => [p[0], p[1]]));
+  const cands = [0, 90, 180, 270].map(k => ((90 - a * R2D) + k + 720) % 360);
+  return cands.reduce((b, c) => (Math.abs(((c - want + 540) % 360) - 180) < Math.abs(((b - want + 540) % 360) - 180) ? c : b));
+}
+// best grid offset unless the user positioned the array by hand
+function reopt(ctx, x) {
+  if (x.shift || x.anchor) return;
+  const S = ctx.store.surface(x.surface); if (!S) return;
+  x.gshift = optimizeOffset(S, Object.assign({}, x, { gshift: null }), ctx.store.mount(x.mount), ctx.store.module(x.module), { obstacles: ctx.store.obstaclesOf(S.id) });
+}
+export function newFormation(ctx, S, zone) {
+  const P = ctx.store.plan;
+  const mount = ctx.store.mount(defaultMountFor(ctx, S));
+  const f = { id: uid('f'), name: 'F' + (P.formations.reduce((m, x) => Math.max(m, +(x.name || '').replace(/\D/g, '') || 0), 0) + 1), surface: S.id, module: P.defaults.module, mount: mount.id, removed: [], angle: 0 };
+  if (zone) f.zones = [zone];
+  if (mount.type === 'parallel') { if (S.tilt < 7) f.angle = Math.round(longestEdgeAngle(S.st) * R2D * 10) / 10; }
+  else if (mount.type === 'south') f.azimuth = Math.round(edgeAzimuth(S, 180 - ctx.conv) * 10) / 10;
+  else f.azimuth = Math.round(edgeAzimuth(S, 90 - ctx.conv) * 10) / 10;
+  reopt(ctx, f);
+  return f;
+}
+function fillSurface(ctx, S) {
+  const f = newFormation(ctx, S);
+  ctx.store.commit(P => P.formations.push(f), 'fill');
+  const L = ctx.layoutOf(f);
+  if (!L || !L.cells.length) toast(t('pl_count', '', { n: 0, kwp: 0 }), 'err');
+  ctx.select({ kind: 'formation', id: f.id });
+}
+function drawArea(ctx) {
+  ctx.setMode('2d');
+  ctx.drawTool('poly', (pts) => {
+    const S = surfaceAt(ctx, centroid(pts));
+    if (!S) { toast(t('sf_no_surface_here'), 'err'); return; }
+    const f = newFormation(ctx, S, pts.map(q => xy2st(S, q[0], q[1])));
+    ctx.store.commit(P => P.formations.push(f), 'module area');
+    ctx.select({ kind: 'formation', id: f.id });
+  }, { hint: t('pl_area_hint') + ' ' + t('hint_poly') });
+}
+function fillAll(ctx) {
+  const { store } = ctx;
+  const used = new Set(store.plan.formations.map(f => f.surface));
+  const add = [];
+  for (const S of store.surfaces(ctx.conv)) {
+    if (used.has(S.id) || S.cls === 'other' || S.cls === 'facade' || S.area < 10) continue;
+    if (S.kind === 'wall' || S.kind === 'glazing') continue;
+    // pitched roofs facing north are skipped (true azimuth between 290° and 70°)
+    if (S.tilt >= 15 && (S.azimuth > 290 || S.azimuth < 70)) continue;
+    const f = newFormation(ctx, S);
+    const L = layout(S, f, store.mount(f.mount), store.module(f.module), { obstacles: store.obstaclesOf(S.id), convergence: ctx.conv });
+    if (L.cells.length >= 4) add.push(f);
+  }
+  let k = store.plan.formations.length;
+  add.forEach(f => { f.name = 'F' + (++k); });
+  store.commit(P => P.formations.push(...add), 'fill all');
+  toast(t('pl_filled', '', { n: add.length }), 'ok');
+}
+function updF(ctx, f, fn, label) { ctx.store.commit(P => { const x = P.formations.find(q => q.id === f.id); if (x) fn(x, P); }, label); }
+
+function toggleTool(ctx, f) {
+  let box = null;
+  ctx.setTool({
+    name: 'toggle', hint: t('pl_edit_hint'),
+    down(p, e) { if (e.button === 0) box = { a: p, b: p, shift: e.shiftKey }; },
+    move(p) { if (box) { box.b = p; ctx.v2.request(); } },
+    up(p) {
+      if (!box) return;
+      const A = ctx.layoutOf(f, { all: true }); if (!A) { box = null; return; }
+      const small = dist2(box.a, box.b) * ctx.v2.scale < 4;
+      if (small) {
+        const c = A.cells.find(q => pip(p[0], p[1], q.corners));
+        if (c) updF(ctx, f, x => { const r = new Set(x.removed || []); r.has(c.key) ? r.delete(c.key) : r.add(c.key); x.removed = [...r]; }, 'toggle module');
+      } else {
+        const x0 = Math.min(box.a[0], box.b[0]), x1 = Math.max(box.a[0], box.b[0]), y0 = Math.min(box.a[1], box.b[1]), y1 = Math.max(box.a[1], box.b[1]);
+        const keys = A.cells.filter(c => c.center[0] >= x0 && c.center[0] <= x1 && c.center[1] >= y0 && c.center[1] <= y1).map(c => c.key);
+        const restore = box.shift;
+        updF(ctx, f, x => { const r = new Set(x.removed || []); keys.forEach(k => restore ? r.delete(k) : r.add(k)); x.removed = [...r]; }, 'toggle modules');
+      }
+      box = null; ctx.v2.request();
+    },
+    draw(g, v) { if (box) { pathPoly(g, v, [box.a, [box.b[0], box.a[1]], box.b, [box.a[0], box.b[1]]]); g.strokeStyle = box.shift ? '#43c47f' : '#ff6b6b'; g.setLineDash([4, 3]); g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); } },
+    pick3d(h) { if (h?.kind === 'module' && h.fid === f.id) updF(ctx, f, x => { x.removed = [...new Set([...(x.removed || []), h.key])]; }, 'remove module'); },
+  });
+}
+function splitTool(ctx, f) {
+  ctx.setMode('2d');
+  ctx.drawTool('line', ([a, b]) => {
+    const S = ctx.store.surface(f.surface), L = ctx.layoutOf(f); if (!S || !L) return;
+    const A = xy2st(S, a[0], a[1]), B = xy2st(S, b[0], b[1]);
+    const d = [B[0] - A[0], B[1] - A[1]], l = Math.hypot(...d) || 1, n = [-d[1] / l, d[0] / l], c = n[0] * A[0] + n[1] * A[1];
+    const zones = f.zones?.length ? f.zones : [S.st];
+    const z1 = zones.map(z => clipHalf(z, n, c)).filter(z => z.length >= 3 && Math.abs(polyArea(z)) > 0.05);
+    const z2 = zones.map(z => clipHalf(z, [-n[0], -n[1]], -c)).filter(z => z.length >= 3 && Math.abs(polyArea(z)) > 0.05);
+    if (!z1.length || !z2.length) { toast(t('pl_split_hint'), 'err'); return; }
+    const nf = JSON.parse(JSON.stringify(f));
+    nf.id = uid('f'); nf.name = f.name + 'b'; nf.zones = z2; nf.anchor = L.anchor; delete nf.shift;
+    ctx.store.commit(P => { const x = P.formations.find(q => q.id === f.id); x.zones = z1; x.anchor = L.anchor; delete x.shift; P.formations.push(nf); }, 'split');
+  }, { hint: t('pl_split_hint') });
+}
+async function combine(ctx, f) {
+  const others = ctx.store.plan.formations.filter(o => o.id !== f.id && o.surface === f.surface);
+  if (!others.length) { toast(t('pl_combine_none')); return; }
+  const sel = el('select', {}, ...others.map(o => el('option', { value: o.id }, o.name)));
+  const id = await modal(t('pl_combine'), sel, [{ label: t('cancel'), value: null }, { label: t('ok'), primary: true, action: () => sel.value }]);
+  if (!id) return;
+  const S = ctx.store.surface(f.surface), L = ctx.layoutOf(f);
+  ctx.store.commit(P => {
+    const x = P.formations.find(q => q.id === f.id), o = P.formations.find(q => q.id === id);
+    const sameAnchor = JSON.stringify(o.anchor) === JSON.stringify(x.anchor) && x.anchor;
+    x.zones = [...(x.zones?.length ? x.zones : [S.st]), ...(o.zones?.length ? o.zones : [S.st])];
+    x.anchor = L.anchor; delete x.shift;
+    x.removed = sameAnchor ? [...new Set([...(x.removed || []), ...(o.removed || [])])] : (x.removed || []);
+    P.formations = P.formations.filter(q => q.id !== id);
+  }, 'combine');
+}
+function rotateF(ctx, f, deg) {
+  const m = ctx.store.mount(f.mount);
+  updF(ctx, f, x => { if (m.type === 'parallel') x.angle = (((x.angle || 0) + deg) % 360 + 360) % 360; else x.azimuth = (((x.azimuth ?? 180) + deg) % 360 + 360) % 360; delete x.anchor; if (Math.abs(deg) >= 15) reopt(ctx, x); }, 'rotate');
+}
+
+function moduleOptions(ctx) {
+  const groups = {};
+  for (const m of ctx.store.modules()) (groups[m.maker] = groups[m.maker] || []).push(m);
+  return Object.entries(groups).flatMap(([k, ms]) => ms.map(m => ({ value: m.id, label: `${k}: ${m.name} (${m.pstc} W)` })));
+}
+function mountOptions(ctx, cls) {
+  const all = ctx.store.mounts();
+  const fits = all.filter(m => !cls || !m.faces || m.faces.includes(cls) || (cls === 'roof' && m.faces.includes('flat_roof')));
+  const rest = all.filter(m => !fits.includes(m));
+  return [...fits, ...rest].map(m => ({ value: m.id, label: `${m.maker}: ${m.name}${fits.includes(m) ? '' : ' ⚠'}` }));
+}
+
+function formationCard(ctx, f) {
+  const { store } = ctx;
+  const S = store.surface(f.surface), L = ctx.layoutOf(f);
+  if (!S || !L) return el('div.card.col', {}, el('b', {}, f.name), el('span.warn', {}, t('surface_missing')), el('button.btn.small.danger', { onclick: () => { store.commit(P => { P.formations = P.formations.filter(x => x.id !== f.id); }); ctx.select(null); } }, t('pl_delete_f')));
+  const mount = L.mount, mod = L.mod, Pm = L.params;
+  const o = Object.assign({}, { name: f.name, module: f.module, mount: f.mount }, Pm, f);
+  o.azTrue = Math.round(((f.azimuth ?? 180) + ctx.conv) * 10) / 10;
+  o.autoGap = Pm.rowGap === 'auto';
+  o.rowGapN = o.autoGap ? null : Pm.rowGap;
+  o.targetKwp = f.targetKwp || 0;
+  const set = (k, conv) => (v) => updF(ctx, f, x => { x[k] = conv ? conv(v) : v; if (['angle', 'azimuth', 'orient'].includes(k)) delete x.anchor; if (k !== 'name' && k !== 'targetKwp') reopt(ctx, x); }, k);
+  const tilted = mount.type !== 'parallel';
+  const removed = (f.removed || []).length;
+  const fields = [
+    field(t('name'), o, 'name', { text: true, onchange: set('name') }),
+    field(t('pl_module'), o, 'module', { options: moduleOptions(ctx), onchange: set('module') }),
+    field(t('pl_mount'), o, 'mount', { options: mountOptions(ctx, S.cls), onchange: (v) => updF(ctx, f, x => { x.mount = v; for (const k of ['tilt', 'rowGap', 'colGap', 'edgeGap', 'orient', 'modulesHigh', 'standoff', 'ridgeGap']) delete x[k]; const m2 = store.mount(v); if (m2.type !== 'parallel' && x.azimuth === undefined) x.azimuth = m2.type === 'eastwest' ? 90 : 180; delete x.anchor; reopt(ctx, x); }, 'mount') }),
+    mount.faces && !mount.faces.includes(S.cls) ? el('div.warn', { style: { fontSize: '11px' } }, '⚠ ' + t('pl_mount_mismatch')) : null,
+    field(t('pl_orient'), o, 'orient', { options: [{ value: 'portrait', label: t('portrait') }, { value: 'landscape', label: t('landscape') }], onchange: set('orient') }),
+    tilted ? field(t('pl_tilt'), o, 'tilt', { unit: '°', step: 1, min: 0, max: 60, onchange: set('tilt', Number) }) : null,
+    tilted ? field(t('pl_az'), o, 'azTrue', { unit: '°', step: 1, title: 'N=0°, E=90°, S=180°, W=270°', onchange: (v) => updF(ctx, f, x => { x.azimuth = ((+v - ctx.conv) % 360 + 360) % 360; delete x.anchor; reopt(ctx, x); }, 'azimuth') })
+      : field(t('pl_angle'), o, 'angle', { unit: '°', step: 1, onchange: set('angle', Number) }),
+    tilted ? field(t('pl_high'), o, 'modulesHigh', { step: 1, min: 1, max: 6, onchange: set('modulesHigh', v => Math.max(1, Math.round(+v || 1))) }) : null,
+    tilted ? el('label.field', {}, el('span', {}, t('pl_rowgap') + ' [m]'), el('div.row', {},
+      el('input', { type: 'number', step: 0.05, value: o.autoGap ? '' : o.rowGapN, disabled: o.autoGap, style: { width: '64px' }, onchange: (e) => set('rowGap', Number)(e.target.value) }),
+      el('label.row', { style: { gap: '3px', fontSize: '11px' } }, el('input', { type: 'checkbox', checked: o.autoGap, onchange: (e) => set('rowGap')(e.target.checked ? 'auto' : 1.0) }), t('pl_auto')))) :
+      field(t('pl_rowgap'), o, 'rowGap', { unit: 'm', step: 0.01, onchange: set('rowGap', Number) }),
+    tilted && o.autoGap ? field(t('pl_shade_angle'), o, 'shadeAngle', { unit: '°', step: 1, onchange: set('shadeAngle', Number) }) : null,
+    field(t('pl_colgap'), o, 'colGap', { unit: 'm', step: 0.01, onchange: set('colGap', Number) }),
+    field(t('pl_edgegap'), o, 'edgeGap', { unit: 'm', step: 0.05, onchange: set('edgeGap', Number) }),
+    field(t('pl_obgap'), o, 'obstacleGap', { unit: 'm', step: 0.05, onchange: set('obstacleGap', Number) }),
+    field(t('pl_standoff'), o, 'standoff', { unit: 'm', step: 0.05, onchange: set('standoff', Number) }),
+    field(t('pl_wide'), o, 'modulesWide', { step: 1, min: 0, onchange: set('modulesWide', v => Math.max(0, Math.round(+v || 0))) }),
+    o.modulesWide > 0 ? field(t('pl_tablegap'), o, 'tableGap', { unit: 'm', step: 0.05, onchange: set('tableGap', Number) }) : null,
+    field(t('pl_target'), o, 'targetKwp', { unit: 'kWp', step: 0.1, onchange: set('targetKwp', Number) }),
+  ];
+  return el('div.card.col', {},
+    el('div.row', {}, el('b.grow', {}, f.name), el('span.dim', {}, (S.name || '') + ` · ${fmt(S.tilt, 0)}°/${fmt(S.azimuth, 0)}°`)),
+    el('div.kpi', {},
+      el('div', {}, el('b', {}, String(L.cells.length)), el('span', {}, t('ly_modules') + (removed ? ' · ' + t('pl_removed', '', { n: removed }) : ''))),
+      el('div', {}, el('b', {}, fmt(L.cells.length * mod.pstc / 1000, 2)), el('span', {}, 'kWp'))),
+    ...fields,
+    el('div.row.wrap', { style: { gap: '4px' } },
+      el('button.btn.small' + (ctx.tool?.name === 'toggle' ? '.on' : ''), { onclick: () => ctx.tool?.name === 'toggle' ? ctx.setTool(ctx.selectTool()) : toggleTool(ctx, f) }, '✎ ' + t('pl_edit_mods')),
+      tilted ? el('button.btn.small', { onclick: () => updF(ctx, f, x => { x.azimuth = edgeAzimuth(S, x.azimuth ?? 180); delete x.anchor; delete x.shift; reopt(ctx, x); }, 'align') }, '⊥ ' + t('pl_align'))
+        : el('button.btn.small', { onclick: () => updF(ctx, f, x => { x.angle = Math.round(longestEdgeAngle(S.st) * R2D * 10) / 10; delete x.anchor; delete x.shift; reopt(ctx, x); }, 'align') }, '⊥ ' + t('pl_align')),
+      el('button.btn.small', { onclick: () => rotateF(ctx, f, 90) }, '⟳ ' + t('pl_rot90')),
+      el('button.btn.small', { onclick: () => splitTool(ctx, f) }, '✂ ' + t('pl_split')),
+      el('button.btn.small', { onclick: () => combine(ctx, f) }, '⊕ ' + t('pl_combine')),
+      el('button.btn.small', { onclick: () => updF(ctx, f, x => { delete x.shift; delete x.anchor; reopt(ctx, x); }, 'reset') }, '⌖ ' + t('pl_reset_pos')),
+      removed ? el('button.btn.small', { onclick: () => updF(ctx, f, x => { x.removed = []; }, 'restore') }, '↺ ' + t('pl_restore_all')) : null,
+      el('button.btn.small', { onclick: () => { const n = JSON.parse(JSON.stringify(f)); n.id = uid('f'); n.name = f.name + "'"; store.commit(P => P.formations.push(n), 'duplicate'); ctx.select({ kind: 'formation', id: n.id }); } }, '⧉ ' + t('pl_dup')),
+      el('button.btn.small', { onclick: () => saveMountPreset(ctx, f, L) }, '★ ' + t('pl_save_mount')),
+      el('button.btn.small.danger', { onclick: () => { store.commit(P => { P.formations = P.formations.filter(x => x.id !== f.id); }, 'delete array'); ctx.select(null); } }, '🗑 ' + t('pl_delete_f'))),
+    el('div.dim', { style: { fontSize: '11px' } }, t('pl_del_hint')));
+}
+
+// ---------- library (custom modules and mounting systems) ----------
+async function saveLib(ctx, kind, item, remove = false) {
+  const lib = Object.assign({ modules: [], mounts: [], inverters: [] }, ctx.store.globalLib);
+  lib[kind] = (lib[kind] || []).filter(x => x.id !== item.id);
+  if (!remove) lib[kind].push(item);
+  ctx.store.globalLib = await put('/api/library', lib);
+  // keep a copy in the project so it still opens on another computer
+  ctx.store.commit(P => { P.library[kind] = (P.library[kind] || []).filter(x => x.id !== item.id); if (!remove) P.library[kind].push(item); }, 'library');
+  toast(t('lib_saved'), 'ok');
+}
+async function saveMountPreset(ctx, f, L) {
+  const name = await prompt(t('pl_save_mount'), t('name'), L.mount.name + ' (' + f.name + ')');
+  if (!name) return;
+  const P = L.params;
+  const m = { id: uid('mnt'), maker: ctx.app.settings?.company?.name || 'Custom', name, type: L.mount.type, faces: L.mount.faces, tilt: P.tilt, standoff: P.standoff, colGap: P.colGap, rowGap: P.rowGap, ridgeGap: P.ridgeGap, orient: P.orient, modulesHigh: P.modulesHigh, edgeGap: P.edgeGap, modulesWide: P.modulesWide || 0, tableGap: P.tableGap, u0: L.mount.u0, u1: L.mount.u1, custom: true };
+  await saveLib(ctx, 'mounts', m);
+  updF(ctx, f, x => { x.mount = m.id; }, 'mount');
+}
+export async function editModule(ctx, base) {
+  const src = base ? Object.assign({}, base) : Object.assign({}, MODULE_TEMPLATES[0]);
+  const isCustom = !!src.custom;
+  if (!isCustom) { src.id = uid('mod'); src.custom = true; src.name = src.name + ' (copy)'; }
+  const tmpl = el('select', {}, el('option', { value: '' }, '-'), ...[...MODULE_TEMPLATES, ...ctx.store.modules()].map(m => el('option', { value: m.id }, `${m.maker}: ${m.name}`)));
+  const body = el('div.col');
+  const draw = () => {
+    body.innerHTML = '';
+    body.append(el('label.field', {}, el('span', {}, t('lib_template')), tmpl),
+      field(t('lib_maker'), src, 'maker', { text: true }), field(t('name'), src, 'name', { text: true }),
+      field(t('lib_pstc'), src, 'pstc', { unit: 'W' }), field(t('lib_w'), src, 'w', { unit: 'mm' }), field(t('lib_h'), src, 'h', { unit: 'mm' }),
+      field(t('lib_gamma'), src, 'gamma', { unit: '%/K', step: 0.01 }), field('Vmp', src, 'vmp', { unit: 'V' }), field('Imp', src, 'imp', { unit: 'A' }), field('Voc', src, 'voc', { unit: 'V' }),
+      field(t('lib_bifi'), src, 'bifi', { step: 0.05 }), field(t('lib_eff'), src, 'eff', { unit: '%' }), field(t('lib_kg'), src, 'kg', { unit: 'kg' }));
+  };
+  tmpl.onchange = () => { const m = [...MODULE_TEMPLATES, ...ctx.store.modules()].find(x => x.id === tmpl.value); if (m) { Object.assign(src, m, { id: src.id, custom: true, name: m.name + ' (copy)' }); draw(); } };
+  draw();
+  const btns = [{ label: t('cancel'), value: null }];
+  if (isCustom) btns.push({ label: t('lib_delete'), danger: true, value: 'delete' });
+  btns.push({ label: t('save'), primary: true, value: 'save' });
+  const r = await modal(t('pl_new_module'), body, btns, { width: '480px' });
+  if (r === 'save') { await saveLib(ctx, 'modules', src); return src; }
+  if (r === 'delete') await saveLib(ctx, 'modules', src, true);
+  return null;
+}
+export async function editMount(ctx, base) {
+  const src = Object.assign({}, base || ctx.store.mounts()[0]);
+  const isCustom = !!src.custom;
+  if (!isCustom) { src.id = uid('mnt'); src.custom = true; src.name = src.name + ' (copy)'; }
+  src.autoGap = src.rowGap === 'auto';
+  const body = el('div.col');
+  const draw = () => {
+    body.innerHTML = '';
+    body.append(field(t('lib_maker'), src, 'maker', { text: true }), field(t('name'), src, 'name', { text: true }),
+      field(t('lib_type'), src, 'type', { options: ['parallel', 'south', 'eastwest'].map(v => ({ value: v, label: t('type_' + v) })), onchange: draw }),
+      src.type !== 'parallel' ? field(t('pl_tilt'), src, 'tilt', { unit: '°' }) : null,
+      field(t('pl_standoff'), src, 'standoff', { unit: 'm', step: 0.01 }), field(t('pl_colgap'), src, 'colGap', { unit: 'm', step: 0.01 }),
+      field(t('pl_rowgap') + ' auto', src, 'autoGap', { check: true, onchange: draw }),
+      src.autoGap ? null : field(t('pl_rowgap'), src, 'rowGap', { unit: 'm', step: 0.01 }),
+      src.type === 'eastwest' ? field('Ridge gap', src, 'ridgeGap', { unit: 'm', step: 0.01 }) : null,
+      field(t('pl_orient'), src, 'orient', { options: [{ value: 'portrait', label: t('portrait') }, { value: 'landscape', label: t('landscape') }] }),
+      src.type !== 'parallel' ? field(t('pl_high'), src, 'modulesHigh', { step: 1 }) : null,
+      field(t('pl_edgegap'), src, 'edgeGap', { unit: 'm', step: 0.05 }),
+      field(t('pl_wide'), src, 'modulesWide', { step: 1 }), field(t('pl_tablegap'), src, 'tableGap', { unit: 'm', step: 0.05 }),
+      field(t('lib_u0'), src, 'u0', { unit: 'W/m²K' }), field(t('lib_u1'), src, 'u1', { unit: 'W/m²K·s/m' }));
+  };
+  draw();
+  const btns = [{ label: t('cancel'), value: null }];
+  if (isCustom) btns.push({ label: t('lib_delete'), danger: true, value: 'delete' });
+  btns.push({ label: t('save'), primary: true, value: 'save' });
+  const r = await modal(t('pl_new_mount'), body, btns, { width: '480px' });
+  if (r === 'save') {
+    if (src.autoGap) src.rowGap = 'auto';
+    delete src.autoGap;
+    src.faces = src.type === 'parallel' ? ['roof', 'flat_roof', 'facade'] : ['flat_roof', 'field', 'paved', 'roof'];
+    await saveLib(ctx, 'mounts', src); return src;
+  }
+  if (r === 'delete') await saveLib(ctx, 'mounts', src, true);
+  return null;
+}
+
+// ---------- buildings ----------
+async function drawBuilding(ctx, mode, parentId) {
+  ctx.setMode('2d');
+  ctx.drawTool(mode, async (fp) => {
+    const { store } = ctx;
+    const c = centroid(fp);
+    let parent = parentId ? store.plan.buildings.find(b => b.id === parentId) : null;
+    if (!parent) parent = store.plan.buildings.filter(b => pip(c[0], c[1], b.footprint)).sort((a, b) => topOf(b) - topOf(a))[0] || null;
+    let base = 0;
+    if (parent) base = Math.max(topOf(parent), ...fp.map(q => roofHeightAt(parent, q)));
+    else {
+      try { const r = await post(`/api/projects/${ctx.pid}/heights`, { points: fp }); const v = (r.dtm || []).filter(x => x != null).sort((a, b) => a - b); if (v.length) base = v[v.length >> 1]; } catch (e) { /* no DTM */ }
+    }
+    const b = Object.assign(defaultBuilding(fp, Math.round(base * 100) / 100), { id: uid('b'), name: 'G' + (store.plan.buildings.length + 1), parent: parent?.id || null });
+    if (!ctx.v2.rasters.length) b.texture = 'color';
+    if (parent) { b.height = 2.5; b.roof.type = 'flat'; }
+    store.commit(P => P.buildings.push(b), 'building');
+    ctx.select({ kind: 'building', id: b.id });
+  }, { hint: t('pl_build_hint') + ' ' + t(mode === 'rect' ? 'hint_rect' : 'hint_poly') });
+}
+function buildingCard(ctx, b) {
+  const { store } = ctx;
+  const o = { name: b.name, base: b.base, height: b.height, type: b.roof.type, pitch: b.roof.pitch, dirTrue: Math.round(((b.roof.dir + ctx.conv) % 360) * 10) / 10, parapet: b.roof.parapet, teeth: b.roof.teeth, texture: b.texture, color: '#' + b.color.map(x => x.toString(16).padStart(2, '0')).join('') };
+  const upd = (fn, label) => store.commit(P => { const x = P.buildings.find(q => q.id === b.id); if (x) fn(x, P); }, label);
+  // moving the base of a building moves the ones stacked on it
+  const setBase = (v) => upd((x, P) => { const d = +v - x.base; x.base = +v; const lift = (id) => P.buildings.filter(c => c.parent === id).forEach(c => { c.base += d; lift(c.id); }); lift(x.id); }, 'base');
+  const setHeight = (v) => upd((x, P) => { const old = topOf(x); x.height = Math.max(0.5, +v); const d = topOf(x) - old; const lift = (id) => P.buildings.filter(c => c.parent === id).forEach(c => { c.base += d; lift(c.id); }); lift(x.id); }, 'height');
+  const texOpts = [];
+  if (ctx.v2.rasters.length) texOpts.push({ value: 'ortho', label: t('tex_ortho') });
+  for (const bp of store.plan.blueprints) texOpts.push({ value: 'blueprint:' + bp.id, label: '📐 ' + (bp.name || bp.id) });
+  texOpts.push({ value: 'color', label: t('tex_color') });
+  const rt = b.roof.type;
+  const colorIn = el('input', { type: 'color', value: o.color, onchange: (e) => { const h = e.target.value; upd(x => { x.color = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }, 'color'); } });
+  return el('div.card.col', {},
+    el('b', {}, b.name),
+    field(t('name'), o, 'name', { text: true, onchange: v => upd(x => { x.name = v; }, 'name') }),
+    field(t('pl_base'), o, 'base', { unit: 'm', step: 0.1, onchange: setBase }),
+    field(t('pl_height'), o, 'height', { unit: 'm', step: 0.1, onchange: setHeight }),
+    field(t('pl_roof'), o, 'type', { options: ROOF_TYPES.map(r => ({ value: r, label: t('roof_' + r) })), onchange: v => upd(x => { x.roof.type = v; if (v === 'shed' && x.roof.pitch > 35) x.roof.pitch = 25; }, 'roof') }),
+    rt !== 'flat' ? field(t('pl_pitch'), o, 'pitch', { unit: '°', step: 1, min: 0, max: 75, onchange: v => upd(x => { x.roof.pitch = Math.min(75, Math.max(0, +v)); }, 'pitch') }) : null,
+    ['mono', 'gable', 'shed'].includes(rt) ? field(t('pl_dir'), o, 'dirTrue', { unit: '°', step: 1, title: 'N=0°, E=90°, S=180°, W=270°', onchange: v => upd(x => { x.roof.dir = ((+v - ctx.conv) % 360 + 360) % 360; }, 'dir') }) : null,
+    ['mono', 'gable', 'shed'].includes(rt) ? el('div.row', {}, el('button.btn.small', { onclick: () => upd(x => { x.roof.dir = (x.roof.dir + 90) % 360; }, 'dir') }, '⟳ 90°'), el('button.btn.small', { onclick: () => upd(x => { x.roof.dir = (x.roof.dir + 180) % 360; }, 'dir') }, '⇅ 180°')) : null,
+    rt === 'flat' ? field(t('pl_parapet'), o, 'parapet', { unit: 'm', step: 0.1, onchange: v => upd(x => { x.roof.parapet = Math.max(0, +v); }, 'parapet') }) : null,
+    rt === 'shed' ? field(t('pl_teeth'), o, 'teeth', { step: 1, min: 1, onchange: v => upd(x => { x.roof.teeth = Math.max(1, Math.round(+v)); }, 'teeth') }) : null,
+    field(t('pl_texture'), o, 'texture', { options: texOpts, onchange: v => upd(x => { x.texture = v; }, 'texture') }),
+    el('label.field', {}, el('span', {}, t('pl_color')), colorIn),
+    el('div.dim', { style: { fontSize: '11px' } }, t('pl_b_faces')),
+    el('div.row.wrap', { style: { gap: '4px' } },
+      el('button.btn.small.primary', { onclick: () => fillBuilding(ctx, b) }, '▦ ' + t('pl_fill_roof')),
+      el('button.btn.small', { onclick: () => drawBuilding(ctx, 'rect', b.id) }, '⬒ ' + t('pl_stack')),
+      el('button.btn.small', { onclick: () => rotateBuilding(ctx, b, 90) }, '⟳ 90°'),
+      el('button.btn.small.danger', { onclick: () => deleteBuilding(ctx, b) }, '🗑 ' + t('pl_del_b'))));
+}
+function fillBuilding(ctx, b) {
+  const faces = ctx.store.surfaces(ctx.conv).filter(S => S.building === b.id && S.kind === 'roof' && !(S.tilt >= 15 && (S.azimuth > 290 || S.azimuth < 70)));
+  const used = new Set(ctx.store.plan.formations.map(f => f.surface));
+  const add = faces.filter(S => !used.has(S.id)).map(S => newFormation(ctx, S));
+  let k = ctx.store.plan.formations.length;
+  add.forEach(f => { f.name = 'F' + (++k); });
+  ctx.store.commit(P => P.formations.push(...add), 'fill roof');
+  toast(t('pl_filled', '', { n: add.length }), 'ok');
+}
+function rotateBuilding(ctx, b, deg) {
+  const c = centroid(b.footprint), a = deg * D2R, co = Math.cos(a), s = Math.sin(a);
+  const rot = q => [c[0] + (q[0] - c[0]) * co - (q[1] - c[1]) * s, c[1] + (q[0] - c[0]) * s + (q[1] - c[1]) * co];
+  ctx.store.commit(P => {
+    const ids = new Set([b.id]); let grew = true;
+    while (grew) { grew = false; for (const x of P.buildings) if (x.parent && ids.has(x.parent) && !ids.has(x.id)) { ids.add(x.id); grew = true; } }
+    for (const x of P.buildings) if (ids.has(x.id)) { x.footprint = x.footprint.map(rot); x.roof.dir = ((x.roof.dir - deg) % 360 + 360) % 360; }
+  }, 'rotate building');
+}
+function deleteBuilding(ctx, b) {
+  ctx.store.commit(P => {
+    const ids = new Set([b.id]); let grew = true;
+    while (grew) { grew = false; for (const x of P.buildings) if (x.parent && ids.has(x.parent) && !ids.has(x.id)) { ids.add(x.id); grew = true; } }
+    P.buildings = P.buildings.filter(x => !ids.has(x.id));
+    const gone = (sid) => typeof sid === 'string' && sid.startsWith('b:') && ids.has(sid.split(':')[1]);
+    P.formations = P.formations.filter(f => !gone(f.surface));
+    P.obstacles = P.obstacles.filter(o => !gone(o.surface));
+  }, 'delete building');
+  ctx.select(null);
+}
+
+// ---------- blueprints ----------
+async function addBlueprint(ctx) {
+  const inp = el('input', { type: 'file', accept: '.pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp' });
+  const page = { p: 1 };
+  const r = await modal(t('bp_add'), el('div.col', {}, inp, field(t('bp_page'), page, 'p', { step: 1, min: 1 })), [{ label: t('cancel'), value: null }, { label: t('ok'), primary: true, value: true }]);
+  if (!r || !inp.files[0]) return;
+  const fd = new FormData(); fd.append('file', inp.files[0]); fd.append('page', String(Math.max(0, (page.p | 0) - 1)));
+  try {
+    const res = await api(`/api/projects/${ctx.pid}/blueprints`, { method: 'POST', body: fd });
+    const v = ctx.v2, wv = v.w / v.scale * 0.6;
+    const scale = wv / res.width;
+    const tf = { tx: v.cx - res.width * scale / 2, ty: v.cy + res.height * scale / 2, rot: 0, scale };
+    ctx.store.commit(P => P.blueprints.push({ id: res.id, name: res.name, w: res.width, h: res.height, tf, opacity: 0.6, visible: true }), 'blueprint');
+    ctx.select({ kind: 'blueprint', id: res.id });
+    tab = 'layers'; ctx.renderPanel();
+  } catch (e) { errToast(e); }
+}
+// pixel <-> world for a blueprint transform
+const bpW = (tf, px, py) => { const c = Math.cos(tf.rot * D2R), s = Math.sin(tf.rot * D2R); return [tf.tx + tf.scale * (px * c + py * s), tf.ty + tf.scale * (px * s - py * c)]; };
+const bpP = (tf, x, y) => { const c = Math.cos(tf.rot * D2R), s = Math.sin(tf.rot * D2R), dx = (x - tf.tx) / tf.scale, dy = (y - tf.ty) / tf.scale; return [dx * c + dy * s, dx * s - dy * c]; };
+// similarity fit (Helmert) of blueprint pixels to world points
+export function fitBlueprint(pairs) {
+  const P = pairs.map(q => [q.px[0], -q.px[1]]), W = pairs.map(q => q.w), n = pairs.length;
+  const pm = [P.reduce((s, p) => s + p[0], 0) / n, P.reduce((s, p) => s + p[1], 0) / n], wm = [W.reduce((s, p) => s + p[0], 0) / n, W.reduce((s, p) => s + p[1], 0) / n];
+  let a = 0, b = 0, d = 0;
+  for (let i = 0; i < n; i++) { const p = [P[i][0] - pm[0], P[i][1] - pm[1]], w = [W[i][0] - wm[0], W[i][1] - wm[1]]; a += p[0] * w[0] + p[1] * w[1]; b += p[0] * w[1] - p[1] * w[0]; d += p[0] * p[0] + p[1] * p[1]; }
+  const sc = Math.hypot(a, b) / d, th = Math.atan2(b, a), c = Math.cos(th), s = Math.sin(th);
+  const tx = wm[0] - sc * (c * pm[0] - s * pm[1]), ty = wm[1] - sc * (s * pm[0] + c * pm[1]);
+  const tf = { tx, ty, rot: th * R2D, scale: sc };
+  const res = pairs.reduce((m, q) => m + dist2(bpW(tf, q.px[0], q.px[1]), q.w), 0) / n;
+  return { tf, residual: res };
+}
+function alignTool(ctx, bp) {
+  ctx.setMode('2d');
+  const pairs = []; let pending = null;
+  const hint = () => t('bp_align_hint', '', { n: pairs.length + 1 });
+  const apply = () => {
+    if (pairs.length < 2) return;
+    const { tf, residual } = fitBlueprint(pairs);
+    ctx.store.commit(P => { const b = P.blueprints.find(x => x.id === bp.id); b.tf = tf; }, 'align blueprint');
+    toast(t('bp_aligned', '', { r: fmt(residual, 2) }), 'ok');
+    ctx.setTool(ctx.selectTool());
+  };
+  ctx.setTool({
+    name: 'align', hint: hint(),
+    down(p, e) {
+      if (e.button !== 0) return;
+      const cur = ctx.store.plan.blueprints.find(x => x.id === bp.id);
+      if (!pending) pending = { px: bpP(cur.tf, p[0], p[1]), w0: p };
+      else { pairs.push({ px: pending.px, w: p, w0: pending.w0 }); pending = null; }
+      ctx.hint(hint() + (pairs.length >= 2 ? ' ✓ Enter' : '')); ctx.v2.request();
+    },
+    key(e) { if (e.key === 'Enter') { apply(); return true; } if (e.key === 'Backspace') { if (pending) pending = null; else pairs.pop(); ctx.v2.request(); return true; } return false; },
+    draw(g, v) {
+      const dot = (q, col, label) => { const [x, y] = v.w2s(q[0], q[1]); g.fillStyle = col; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.strokeStyle = '#000'; g.stroke(); g.fillStyle = '#fff'; g.font = 'bold 12px sans-serif'; g.fillText(label, x + 7, y - 7); };
+      pairs.forEach((q, i) => { pathPoly(g, v, [q.w0, q.w], false); g.strokeStyle = '#ffd04a'; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); dot(q.w0, '#ff6b6b', 'P' + (i + 1)); dot(q.w, '#43c47f', 'P' + (i + 1)); });
+      if (pending) dot(pending.w0, '#ff6b6b', 'P' + (pairs.length + 1));
+    },
+  });
+}
+function scaleLineTool(ctx, bp) {
+  ctx.setMode('2d');
+  ctx.drawTool('line', async ([a, b]) => {
+    const real = await prompt(t('bp_scale_line'), t('bp_known') + ' [m]', fmt(dist2(a, b), 2));
+    const r = parseFloat(String(real || '').replace(',', '.'));
+    if (!r) return;
+    const k = r / dist2(a, b);
+    ctx.store.commit(P => { const x = P.blueprints.find(q => q.id === bp.id); const c = a; x.tf.tx = c[0] + (x.tf.tx - c[0]) * k; x.tf.ty = c[1] + (x.tf.ty - c[1]) * k; x.tf.scale *= k; }, 'blueprint scale');
+  });
+}
+function blueprintCard(ctx, bp) {
+  const o = { tx: Math.round(bp.tf.tx * 100) / 100, ty: Math.round(bp.tf.ty * 100) / 100, rot: Math.round(bp.tf.rot * 100) / 100, scale: bp.tf.scale * 1000 };
+  const upd = (fn, label, live) => ctx.store.commit(P => { const x = P.blueprints.find(q => q.id === bp.id); if (x) fn(x); }, label, live ? { live: true, what: 'live' } : {});
+  return el('div.card.col', {},
+    el('b', {}, '📐 ' + (bp.name || bp.id)),
+    el('button.btn.primary.small', { onclick: () => alignTool(ctx, bp) }, '⌖ ' + t('bp_align')),
+    el('button.btn.small', { onclick: () => scaleLineTool(ctx, bp) }, '↔ ' + t('bp_scale_line')),
+    field(t('bp_x'), o, 'tx', { unit: 'm', step: 0.05, onchange: v => upd(x => { x.tf.tx = +v; }, 'bp') }),
+    field(t('bp_y'), o, 'ty', { unit: 'm', step: 0.05, onchange: v => upd(x => { x.tf.ty = +v; }, 'bp') }),
+    field(t('bp_rot'), o, 'rot', { unit: '°', step: 0.1, onchange: v => upd(x => { rotBp(x, +v - x.tf.rot); }, 'bp') }),
+    field(t('bp_scale'), o, 'scale', { unit: 'mm/px', step: 0.1, onchange: v => upd(x => { scaleBp(x, (+v / 1000) / x.tf.scale); }, 'bp') }),
+    el('label.field', {}, el('span', {}, t('bp_opacity')), el('input', { type: 'range', min: 0, max: 1, step: 0.05, value: bp.opacity ?? 0.6, oninput: e => upd(x => { x.opacity = +e.target.value; }, 'opacity', true), onchange: () => upd(() => {}, 'opacity') })),
+    el('div.dim', { style: { fontSize: '11px' } }, t('bp_fine')),
+    el('button.btn.small.danger', { onclick: () => { ctx.store.commit(P => { P.blueprints = P.blueprints.filter(x => x.id !== bp.id); for (const b of P.buildings) if (b.texture === 'blueprint:' + bp.id) b.texture = 'ortho'; }, 'delete blueprint'); ctx.select(null); } }, '🗑 ' + t('bp_delete')));
+}
+// rotate / scale a blueprint about its centre so it does not jump away
+function centreOf(x) { return bpW(x.tf, x.w / 2, x.h / 2); }
+function rotBp(x, deg) { const c = centreOf(x); x.tf.rot += deg; const c2 = centreOf(x); x.tf.tx += c[0] - c2[0]; x.tf.ty += c[1] - c2[1]; }
+function scaleBp(x, k) { const c = centreOf(x); x.tf.scale *= k; const c2 = centreOf(x); x.tf.tx += c[0] - c2[0]; x.tf.ty += c[1] - c2[1]; }
+
+function layerRow(ctx, key, label) {
+  const L = ctx.store.plan.layers, l = L[key] || { visible: true, opacity: 1 };
+  const set = (fn, live) => ctx.store.commit(P => { P.layers[key] = Object.assign({ visible: true, opacity: 1 }, P.layers[key]); fn(P.layers[key]); }, 'layer', live ? { live: true, what: 'live' } : {});
+  return el('div.row', {},
+    el('input', { type: 'checkbox', checked: l.visible !== false, onchange: e => set(x => { x.visible = e.target.checked; }) }),
+    el('span.grow', {}, label),
+    el('input', { type: 'range', min: 0, max: 1, step: 0.05, value: l.opacity ?? 1, style: { width: '90px' }, oninput: e => set(x => { x.opacity = +e.target.value; }, true), onchange: () => set(() => {}) }));
+}
+
+// ---------- panel ----------
+export function render(ctx, side) {
+  const { store } = ctx, P = store.plan;
+  const st = ctx.stats();
+  side.append(el('div.tabs', {}, ...[['modules', 'pl_modules'], ['buildings', 'pl_buildings'], ['layers', 'pl_layers']].map(([k, l]) =>
+    el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; ctx.renderPanel(); } }, t(l)))));
+  side.append(el('div.kpi', {},
+    el('div', {}, el('b', {}, fmt(st.kwp, 2) + ' kWp'), el('span', {}, t('pl_total'))),
+    el('div', {}, el('b', {}, fmt(st.n, 0)), el('span', {}, t('ly_modules')))));
+  const sel = ctx.selected();
+
+  if (tab === 'modules') {
+    const def = { module: P.defaults.module };
+    side.append(field(t('pl_module'), def, 'module', { options: moduleOptions(ctx), onchange: v => store.commit(Q => { Q.defaults.module = v; }, 'default module') }),
+      el('div.row.wrap', { style: { gap: '4px' } },
+        el('button.btn.small', { onclick: () => editModule(ctx, store.module(P.defaults.module)).then(m => m && store.commit(Q => { Q.defaults.module = m.id; }, 'module')) }, '＋ ' + t('pl_new_module')),
+        el('button.btn.small', { onclick: () => editMount(ctx, sel && ctx.sel.kind === 'formation' ? store.mount(sel.mount) : null) }, '＋ ' + t('pl_new_mount'))));
+    const surfSel = ctx.sel?.kind === 'surface' ? sel : null;
+    side.append(el('div.col', {},
+      el('button.btn' + (surfSel ? '.primary' : ''), { disabled: !surfSel, onclick: () => fillSurface(ctx, surfSel), title: t('pl_fill_hint') }, '▦ ' + t('pl_fill_sel') + (surfSel ? ` (${surfSel.name})` : '')),
+      el('button.btn', { onclick: () => drawArea(ctx) }, '⬠ ' + t('pl_fill_area')),
+      el('button.btn', { onclick: () => fillAll(ctx) }, '⚡ ' + t('pl_fill_all')),
+      el('div.dim', { style: { fontSize: '11px' } }, t('pl_fill_hint'))));
+    if (ctx.sel?.kind === 'formation' && sel) side.append(formationCard(ctx, sel));
+    if (ctx.sel?.kind === 'obstacle' && sel) side.append(obstacleCard(ctx, sel));
+    if (ctx.sel?.kind === 'surface' && sel) side.append(el('div.card', {}, el('span.swatch', { style: { background: SURFACE_COLORS[sel.cls], display: 'inline-block', marginRight: '6px' } }), `${sel.name} · ${fmt(sel.area, 0)} m² · ${fmt(sel.tilt, 0)}° · ${fmt(sel.azimuth, 0)}°`));
+    side.append(el('h3', {}, t('pl_formations')));
+    const list = el('div.list');
+    for (const f of P.formations) {
+      const L = ctx.layoutOf(f);
+      list.append(el('div.item' + (ctx.sel?.id === f.id ? '.sel' : ''), { onclick: () => ctx.select({ kind: 'formation', id: f.id }) },
+        el('b', {}, f.name), el('span.grow.dim', { style: { fontSize: '11px' } }, L ? (L.S.name || '') + ' · ' + store.module(f.module).pstc + ' W' : t('surface_missing')),
+        el('span.mono', { style: { fontSize: '11px' } }, L ? `${L.cells.length} · ${fmt(L.cells.length * L.mod.pstc / 1000, 1)} kWp` : '-')));
+    }
+    if (!P.formations.length) list.append(el('div.dim', {}, t('pl_none')));
+    side.append(list);
+    side.append(el('h3', {}, t('sf_obstacles')), el('div.row.wrap', {},
+      el('button.btn.small', { onclick: () => obstacleTool(ctx, 'rect') }, '■ ' + t('sf_ob_rect')),
+      el('button.btn.small', { onclick: () => obstacleTool(ctx, 'poly') }, '⬟ ' + t('sf_ob_poly')),
+      el('button.btn.small', { onclick: () => obstacleTool(ctx, 'circle') }, '● ' + t('sf_ob_circle'))));
+  } else if (tab === 'buildings') {
+    side.append(el('div.dim', { style: { fontSize: '12px' } }, t('pl_build_hint')),
+      el('div.row', {}, el('button.btn', { onclick: () => drawBuilding(ctx, 'rect') }, '⬒ ' + t('pl_draw_rect')), el('button.btn', { onclick: () => drawBuilding(ctx, 'poly') }, '⬠ ' + t('pl_draw_poly'))));
+    if (ctx.sel?.kind === 'building' && sel) side.append(buildingCard(ctx, sel));
+    const list = el('div.list');
+    const depth = (b) => b.parent ? 1 + depth(P.buildings.find(x => x.id === b.parent) || {}) : 0;
+    for (const b of P.buildings) list.append(el('div.item' + (ctx.sel?.id === b.id ? '.sel' : ''), { onclick: () => ctx.select({ kind: 'building', id: b.id }), style: { paddingLeft: (7 + depth(b) * 14) + 'px' } },
+      el('b.grow', {}, b.name), el('span.dim', { style: { fontSize: '11px' } }, `${t('roof_' + b.roof.type)} · ${fmt(b.base + b.height, 1)} m`)));
+    if (!P.buildings.length) list.append(el('div.dim', {}, t('pl_b_none')));
+    side.append(el('h3', {}, t('pl_buildings')), list);
+  } else {
+    side.append(el('h3', {}, t('pl_layers')));
+    if (ctx.project.rasters?.ortho) side.append(layerRow(ctx, 'ortho', t('ly_raster')));
+    if (ctx.project.rasters?.basemap) side.append(layerRow(ctx, 'basemap', t('ly_basemap')));
+    if (ctx.hasModel) side.append(layerRow(ctx, 'model', t('ly_model') + ' (3D)'));
+    side.append(layerRow(ctx, 'surfaces', t('ly_surfaces')), layerRow(ctx, 'buildings', t('ly_buildings')), layerRow(ctx, 'modules', t('ly_modules')));
+    side.append(el('h3', {}, t('ly_blueprints')), el('button.btn', { onclick: () => addBlueprint(ctx) }, '📐 ' + t('bp_add')));
+    if (ctx.sel?.kind === 'blueprint' && sel) side.append(blueprintCard(ctx, sel));
+    const list = el('div.list');
+    for (const bp of P.blueprints) list.append(el('div.item' + (ctx.sel?.id === bp.id ? '.sel' : ''), { onclick: () => ctx.select({ kind: 'blueprint', id: bp.id }) },
+      el('input', { type: 'checkbox', checked: bp.visible !== false, onclick: e => e.stopPropagation(), onchange: e => store.commit(Q => { Q.blueprints.find(x => x.id === bp.id).visible = e.target.checked; }, 'bp visible') }),
+      el('span.grow', {}, bp.name || bp.id)));
+    side.append(list);
+  }
+  side.append(el('div.sp'), el('button.btn.primary', { onclick: () => ctx.app.go(ctx.pid, 'sim') }, t('pl_next') + ' →'));
+}
+
+export function onKey(ctx, e) {
+  const sel = ctx.selected(); if (!sel) return;
+  const k = e.key.toLowerCase();
+  if (k === 'q' || k === 'e') {
+    const d = (k === 'q' ? 1 : -1) * (e.shiftKey ? 15 : 1);
+    if (ctx.sel.kind === 'formation') rotateF(ctx, sel, d);
+    if (ctx.sel.kind === 'blueprint') ctx.store.commit(P => { rotBp(P.blueprints.find(x => x.id === sel.id), d * (e.altKey ? 0.1 : 1)); }, 'rotate blueprint');
+    if (ctx.sel.kind === 'building') rotateBuilding(ctx, sel, d);
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (ctx.sel.kind === 'formation') {
+      if (ctx.sel.key && !e.shiftKey) { const key = ctx.sel.key; updF(ctx, sel, x => { x.removed = [...new Set([...(x.removed || []), key])]; }, 'remove module'); ctx.sel.key = null; }
+      else { ctx.store.commit(P => { P.formations = P.formations.filter(x => x.id !== sel.id); }, 'delete array'); ctx.select(null); }
+    } else if (ctx.sel.kind === 'building') deleteBuilding(ctx, sel);
+    else if (ctx.sel.kind === 'obstacle') { ctx.store.commit(P => { P.obstacles = P.obstacles.filter(x => x.id !== sel.id); }, 'delete obstacle'); ctx.select(null); }
+  }
+}
+export function tools(ctx) {
+  return [
+    ctx.toolButton('▦', t('pl_fill_area'), 'draw-poly', () => drawArea(ctx)),
+    ctx.toolButton('⬒', t('pl_buildings') + ': ' + t('pl_draw_rect'), 'draw-rect', () => { tab = 'buildings'; drawBuilding(ctx, 'rect'); }),
+    ctx.sel?.kind === 'formation' ? ctx.toolButton('✎', t('pl_edit_mods'), 'toggle', () => ctx.tool?.name === 'toggle' ? ctx.setTool(ctx.selectTool()) : toggleTool(ctx, ctx.selected())) : null,
+  ].filter(Boolean);
+}

@@ -1,0 +1,17 @@
+# ---- never in git: your projects, settings, caches -------------------------------------------
+# The workspace holds all customer projects, images, models, reports and settings.
+workspace/
+# local Python environment and downloaded tools
+.venv/
+tools/bin/
+tools/*.log
+# Python / editor junk
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.vscode/
+.idea/
+*.tmp
+Thumbs.db
+.DS_Store

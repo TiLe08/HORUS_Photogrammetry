@@ -1,0 +1,49 @@
+# HORUS – Kurzanleitung (10 Minuten)
+
+**Start:** `HORUS.bat` doppelklicken (beim ersten Mal wird alles installiert). HORUS öffnet sich im Browser.
+**Update:** `Update.bat` doppelklicken. Es lädt nur das Programm von GitHub; der Ordner `workspace`
+mit allen Projekten wird nie hochgeladen oder verändert.
+
+Auf jedem Bildschirm zeigt **F1** eine Einführung. **Strg+Z / Strg+Y** machen überall rückgängig.
+
+## 1. Standort & Bilder
+* *Neues Projekt* → Name, Kunde, Adresse.
+* Adresse suchen, **Projektfläche** als Polygon zeichnen (nur sie wird modelliert).
+* Drohnenbilder hineinziehen oder **Ordner importieren** (Kopieren oder nur verknüpfen).
+* *Bilder zur Fläche auswählen* wählt Bilder ohne Bezug zur Fläche ab. Reiter **3D-Vorschau** zeigt die Kameras.
+* Qualität wählen (Vorschau / Standard / Hoch), ggf. *speicherschonend*, **Modellierung starten**.
+* Ohne Drohnenbilder: *Kein Drohnenflug? Auf Satellitenbild planen*.
+
+## 2. Modell
+* Linke Maus drehen, rechte verschieben, Rad zoomen.
+* Auswahl mit **Lasso (L)** oder **Polygon von oben (P)**, dann *Löschen*, *Glätten*, *Ebene*.
+* *Auf Projektfläche zuschneiden*, *Lose Teile entfernen*, *Löcher füllen*, *Vereinfachen*.
+* Jede Bearbeitung ist eine Version – Strg+Z geht zurück.
+
+## 3. Flächen
+* **Flächen automatisch erkennen** → Schrägdächer, Flachdächer, Fassaden, Freiflächen, Hindernisse.
+* Fläche anklicken → Klasse ändern oder löschen. Fehlende Flächen und Hindernisse zeichnen.
+
+## 4. PV-Planung
+* **Module:** Fläche anklicken → *Ausgewählte Fläche belegen*, oder *Modulfeld zeichnen*, oder
+  *Alle geeigneten Flächen belegen*. In der Feldkarte Modul, Montagesystem (K2, T.Werk, generisch),
+  Neigung, Ausrichtung, Abstände. Feld ziehen = verschieben, **Q/E** = drehen,
+  Modul anklicken + **Entf** = einzelnes Modul entfernen, *Einzelne Module* = mehrere an/aus.
+  *Teilen*, *Verbinden*, *Als Montage-Vorlage speichern*.
+* **Gebäude:** Rechteck (2 Klicks Kante, 3. Klick Tiefe) oder Polygon. Dachform Flach, Pult,
+  Sattel, Walm, Zelt, Shed; Höhe, Neigung, Richtung; Textur aus Orthofoto oder Plan.
+  Innerhalb eines Gebäudes gezeichnet = Aufbau obendrauf. *Dach mit Modulen belegen*.
+* **Ebenen:** Deckkraft, **Plan importieren** (PDF/Bild) → *Mit Passpunkten ausrichten*
+  (Punkt im Plan, dann im Orthofoto; mind. 2 Paare; Enter), danach ziehen / Q/E zum Feinjustieren.
+* **Tab** wechselt 2D ⇄ 3D.
+
+## 5. Simulation
+* Wetterdaten **PVGIS** (empfohlen) oder **Open-Meteo** (reales Jahr); Wechselrichter wählen.
+* **Simulation starten** → Jahresertrag, spez. Ertrag, PR, Verschattung, Monatswerte, Verlustkette,
+  Heatmap auf den Modulen. **Sonnenstudie** zeigt Schatten in 3D.
+
+## 6. Bericht & Export
+* **PDF-Bericht** auf Deutsch oder Englisch (Firmenlogo unter ⚙ Einstellungen).
+* **3D-Modell** für PV*SOL: Voreinstellung *PV*SOL*, Format OBJ. In PV*SOL unter 3D-Planung
+  importieren (`.obj`, `.mtl` und `.jpg` im selben Ordner lassen).
+* Orthofoto/DSM/DTM als GeoTIFF oder JPEG, Modulbelegung als DXF/GeoJSON/CSV.

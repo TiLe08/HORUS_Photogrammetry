@@ -1,0 +1,38 @@
+{
+ "en": {
+  "title": "PV system planning report", "project": "Project", "customer": "Customer", "address": "Site address",
+  "date": "Date", "author": "Prepared by", "location": "Location", "coordinates": "Coordinates",
+  "overview": "System overview", "site_plan": "Site plan (top view)", "view3d": "3D view",
+  "summary": "Key figures", "kwp": "Installed power", "modules": "Modules", "annual_yield": "Annual yield (AC)",
+  "specific_yield": "Specific yield", "pr": "Performance ratio", "shading_loss": "Shading loss",
+  "co2": "Avoided CO2 emissions", "area": "Module area", "formations": "Module arrays",
+  "f_name": "Array", "f_surface": "Surface", "f_mount": "Mounting", "f_module": "Module", "f_count": "Qty",
+  "f_kwp": "kWp", "f_tilt": "Tilt", "f_az": "Azimuth", "f_yield": "kWh/kWp", "f_shade": "Shading",
+  "monthly": "Monthly energy yield", "month_kwh": "kWh", "losses": "Energy flow and losses",
+  "heatmap": "Annual irradiation on modules", "weather": "Climate data", "weather_src": "Source",
+  "ghi": "Global horizontal irradiation", "temp": "Mean air temperature", "assumptions": "Assumptions",
+  "disclaimer": "This forecast is based on the photogrammetric site model, typical-year climate data and the stated assumptions. Actual yields vary with weather, operation and component tolerances. The model is a planning aid and does not replace a structural assessment.",
+  "months": ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],
+  "page": "Page", "inverters": "Inverters", "bom": "Bill of materials", "qty": "Qty", "item": "Item",
+  "model": "Site model", "model_src": "Photogrammetry", "images": "drone images", "gsd": "Orthophoto resolution",
+  "buildings_new": "Planned buildings", "notes": "Notes"
+ },
+ "de": {
+  "title": "Planungsbericht PV-Anlage", "project": "Projekt", "customer": "Kunde", "address": "Standortadresse",
+  "date": "Datum", "author": "Erstellt von", "location": "Standort", "coordinates": "Koordinaten",
+  "overview": "Anlagenübersicht", "site_plan": "Lageplan (Draufsicht)", "view3d": "3D-Ansicht",
+  "summary": "Kennzahlen", "kwp": "Installierte Leistung", "modules": "Module", "annual_yield": "Jahresertrag (AC)",
+  "specific_yield": "Spezifischer Ertrag", "pr": "Performance Ratio", "shading_loss": "Verschattungsverlust",
+  "co2": "Vermiedene CO2-Emissionen", "area": "Modulfläche", "formations": "Modulfelder",
+  "f_name": "Feld", "f_surface": "Fläche", "f_mount": "Montage", "f_module": "Modul", "f_count": "Anz.",
+  "f_kwp": "kWp", "f_tilt": "Neigung", "f_az": "Azimut", "f_yield": "kWh/kWp", "f_shade": "Verschattung",
+  "monthly": "Monatlicher Energieertrag", "month_kwh": "kWh", "losses": "Energiefluss und Verluste",
+  "heatmap": "Jährliche Einstrahlung auf die Module", "weather": "Klimadaten", "weather_src": "Quelle",
+  "ghi": "Globalstrahlung horizontal", "temp": "Mittlere Lufttemperatur", "assumptions": "Annahmen",
+  "disclaimer": "Die Prognose beruht auf dem photogrammetrischen Standortmodell, Klimadaten eines typischen Jahres und den genannten Annahmen. Tatsächliche Erträge schwanken mit Wetter, Betrieb und Bauteiltoleranzen. Das Modell ist eine Planungshilfe und ersetzt keine statische Prüfung.",
+  "months": ["Jan","Feb","Mär","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez"],
+  "page": "Seite", "inverters": "Wechselrichter", "bom": "Stückliste", "qty": "Anzahl", "item": "Position",
+  "model": "Standortmodell", "model_src": "Photogrammetrie", "images": "Drohnenbilder", "gsd": "Auflösung Orthofoto",
+  "buildings_new": "Geplante Gebäude", "notes": "Hinweise"
+ }
+}
