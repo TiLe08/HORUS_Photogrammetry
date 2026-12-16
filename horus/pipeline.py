@@ -4,7 +4,7 @@ import json, os, re, shutil, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from . import projects, engine, ortho
+from . import projects, engine, ortho, odmplan
 from .config import load_settings
 from .geo import Frame, aoi_centroid
 from .images import IMAGE_EXT, read_meta, file_key, make_thumb, ground_footprint
@@ -176,7 +176,8 @@ def run_photogrammetry(job: Job, pid: str, opts: dict) -> dict:
     proj = work / name
     imgdir = proj / "images"
     rerun = opts.get("rerun_from")
-    if not rerun and proj.exists():
+    resume = bool(opts.get("resume")) and proj.exists()
+    if not rerun and not resume and proj.exists():
         shutil.rmtree(proj, ignore_errors=True)
     imgdir.mkdir(parents=True, exist_ok=True)
     imgs = [i for i in projects.images(pid) if i.get("include")]
@@ -210,14 +211,56 @@ def run_photogrammetry(job: Job, pid: str, opts: dict) -> dict:
     if (d / "gcp_list.txt").exists():
         gcp = work / "gcp_list.txt"
         shutil.copy2(d / "gcp_list.txt", gcp)
-    args = engine.build_args(opts, boundary, gcp, info)
+    preset = opts.get("preset", "standard") if opts.get("preset") in engine.PRESETS else "standard"
+    base = engine.PRESETS[preset]
+    mem = opts.get("memory") or ("low" if opts.get("low_memory") else "auto")
+    auto = mem != "off"
+    prev = (p.get("processing") or {}) if resume else {}
+    if resume and prev.get("level") is not None:
+        level, overrides = int(prev["level"]), dict(prev.get("overrides") or {})
+    else:
+        pl = odmplan.plan(len(imgs), preset, info, base, 2 if mem == "low" else 0) if auto else \
+            {"level": 0, "options": {}}
+        level, overrides = pl["level"], pl["options"]
     logf = work / "odm.log"
     p["processing"] = {"state": "running", "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "options": opts,
-                       "engine": mode, "images": len(imgs), "job": job.id}
+                       "engine": mode, "images": len(imgs), "job": job.id, "level": level, "overrides": overrides,
+                       "recoveries": prev.get("recoveries", [])}
     p["status"] = "processing"
     projects.save(p)
+    if level:
+        job.log(f"HORUS: memory level {level} ({odmplan.LEVELS[level]['label'][0]}) for {len(imgs)} images "
+                f"on {info.get('ram_gb')} GB RAM")
+    run_opts = dict(opts)
+    if resume:
+        run_opts.pop("rerun_from", None)
     try:
-        engine.run_odm(job, work, name, args, mode, logf)
+        while True:
+            args = engine.build_args(run_opts, boundary, gcp, info, overrides)
+            try:
+                engine.run_odm(job, work, name, args, mode, logf)
+                break
+            except engine.OdmError as exc:
+                # out of memory: do not give up, continue with lighter settings from where it stopped
+                if not (exc.oom and auto and level < odmplan.MAX_LEVEL and mode != "nodeodm"):
+                    raise
+                overrides, rerun_from = odmplan.next_level_changes(level, exc.stage, base, len(imgs), preset, info)
+                level += 1
+                run_opts.pop("rerun_from", None)
+                if rerun_from:
+                    run_opts["rerun_from"] = rerun_from
+                msg = (f"HORUS: ODM ran out of memory in stage {exc.stage}. Continuing with memory level {level} "
+                       f"({odmplan.LEVELS[level]['label'][0]})" + (f", restarting at {rerun_from}" if rerun_from
+                                                                     else ", keeping finished results"))
+                job.log(msg)
+                with open(logf, "a", encoding="utf-8") as lf:
+                    lf.write("\n" + msg + "\n")
+                p = projects.load(pid)
+                p["processing"] |= {"level": level, "overrides": overrides,
+                                    "recoveries": p["processing"].get("recoveries", []) + [
+                                        {"stage": exc.stage, "level": level, "rc": exc.rc}]}
+                projects.save(p)
+                job.update(message=f"level {level}")
         job.update(progress=99, stage="ingest", message="")
         res = ingest(pid, proj, job)
         p = projects.load(pid)
@@ -228,7 +271,7 @@ def run_photogrammetry(job: Job, pid: str, opts: dict) -> dict:
     except BaseException as exc:
         p = projects.load(pid)
         p["processing"] = (p.get("processing") or {}) | {"state": "cancelled" if job.cancel_requested else "error",
-                                                         "error": str(exc)}
+                                                         "error": str(exc), "stage": getattr(exc, "stage", None)}
         p["status"] = "images"
         projects.save(p)
         raise
@@ -246,11 +289,80 @@ def _parse_coords(path: Path) -> tuple[int, float, float]:
     return epsg, e, n
 
 
+def _textured_obj(proj: Path) -> Path | None:
+    for sub in ("odm_texturing", "odm_texturing_25d"):
+        f = proj / sub / "odm_textured_model_geo.obj"
+        if f.exists():
+            return f
+    return None
+
+
+def _submodels(proj: Path) -> list[Path]:
+    sm = proj / "submodels"
+    return sorted(p for p in sm.glob("submodel_*") if p.is_dir()) if sm.exists() else []
+
+
+def merge_submodel_meshes(pid: str, subs: list[Path], epsg: int, job: Job | None = None):
+    """Join the textured meshes of split-merge chunks into one mesh (absolute projected coordinates).
+    Chunks overlap; every face is kept only in the chunk whose camera centre is nearest (a Voronoi split),
+    so the overlap is not doubled. Textures stay as separate materials."""
+    from scipy.spatial import cKDTree
+    from pyproj import Transformer
+    from .mesh import Mesh
+    tr = Transformer.from_crs(4326, epsg, always_xy=True)
+    by_prefix = {}
+    for i in projects.images(pid):
+        if i.get("lat") is not None:
+            by_prefix[i["key"][:6]] = tr.transform(i["lon"], i["lat"])
+    parts, centres = [], []
+    for k, sd in enumerate(subs):
+        objp = _textured_obj(sd)
+        cf = sd / "odm_georeferencing" / "coords.txt"
+        if objp is None or not cf.exists():
+            continue
+        if job:
+            job.update(message=f"mesh {k + 1}/{len(subs)}")
+        _e, se, sn = _parse_coords(cf)
+        m = read_obj(objp)
+        m.V[:, 0] += se
+        m.V[:, 1] += sn
+        cams = [by_prefix[f.name[:6]] for f in (sd / "images").iterdir() if f.name[:6] in by_prefix] \
+            if (sd / "images").exists() else []
+        centres.append(np.mean(cams, 0) if cams else np.median(m.V[:, :2], 0))
+        parts.append(m)
+    if not parts:
+        raise RuntimeError("no_textured_mesh")
+    tree = cKDTree(np.array(centres))
+    Vs, Fs, UVs, FTs, Ms, mats = [], [], [], [], [], []
+    nv = nuv = 0
+    for idx, m in enumerate(parts):
+        cen = m.V[m.F].mean(1)[:, :2]
+        _, own = tree.query(cen)
+        m = m.submesh(own == idx)
+        if not len(m.F):
+            continue
+        Vs.append(m.V); Fs.append(m.F + nv); nv += len(m.V)
+        M = m.M if m.M is not None else np.zeros(len(m.F), np.int16)
+        Ms.append(M.astype(np.int32) + len(mats))
+        mats.extend([dict(mt, name=f"c{idx}_{mt.get('name', 'm')}") for mt in m.materials]
+                    or [{"name": f"c{idx}", "texture": None}])
+        if m.textured:
+            UVs.append(m.UV); FTs.append(m.FT + nuv); nuv += len(m.UV)
+        else:
+            UVs.append(np.zeros((1, 2), np.float32)); FTs.append(np.full_like(m.F, nuv)); nuv += 1
+    return Mesh(np.concatenate(Vs), np.concatenate(Fs).astype(np.int32), np.concatenate(UVs).astype(np.float32),
+                np.concatenate(FTs).astype(np.int32), np.concatenate(Ms).astype(np.int16), mats)
+
+
 def ingest(pid: str, odm_proj: Path, job: Job | None = None) -> dict:
     """Bring ODM outputs into the project frame: textured mesh -> model v0, orthophoto, DSM, DTM."""
     d = projects.project_dir(pid)
     p = projects.load(pid)
-    epsg, oe, on = _parse_coords(odm_proj / "odm_georeferencing" / "coords.txt")
+    coords = odm_proj / "odm_georeferencing" / "coords.txt"
+    subs = _submodels(odm_proj)
+    if not coords.exists() and subs:
+        coords = subs[0] / "odm_georeferencing" / "coords.txt"
+    epsg, oe, on = _parse_coords(coords)
     frame = Frame.from_dict(p["frame"]) if p.get("frame") else None
     if frame is None or frame.epsg != epsg:
         if p.get("aoi"):
@@ -259,14 +371,20 @@ def ingest(pid: str, odm_proj: Path, job: Job | None = None) -> dict:
             from pyproj import Transformer
             lon, lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform(oe, on)
         frame = Frame.from_latlon(lat, lon, epsg)
-    objp = odm_proj / "odm_texturing" / "odm_textured_model_geo.obj"
-    if not objp.exists():
-        objp = odm_proj / "odm_texturing_25d" / "odm_textured_model_geo.obj"
+    objp = _textured_obj(odm_proj)
     if job:
         job.update(message="mesh")
-    mesh = read_obj(objp)
-    mesh.V[:, 0] += oe - frame.e0
-    mesh.V[:, 1] += on - frame.n0
+    if objp is None and subs:
+        # split-merge: ODM merges orthophoto, DEM and point cloud but not the textured meshes
+        mesh = merge_submodel_meshes(pid, subs, epsg, job)
+        mesh.V[:, 0] -= frame.e0
+        mesh.V[:, 1] -= frame.n0
+    else:
+        if objp is None:
+            raise RuntimeError("no_textured_mesh")
+        mesh = read_obj(objp)
+        mesh.V[:, 0] += oe - frame.e0
+        mesh.V[:, 1] += on - frame.n0
     out = {"faces": int(len(mesh.F))}
     res = {}
     for key, rel in (("ortho", "odm_orthophoto/odm_orthophoto.tif"), ("dsm", "odm_dem/dsm.tif"),

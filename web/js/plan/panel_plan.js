@@ -56,7 +56,14 @@ addStrings({
   bp_align_hint: ['Pair {n}: click a point on the blueprint, then the same point on the orthophoto. Two or more pairs, then Enter. Esc cancels.', 'Paar {n}: Punkt auf dem Plan klicken, dann denselben Punkt im Orthofoto. Zwei oder mehr Paare, dann Enter. Esc bricht ab.'],
   bp_aligned: ['Blueprint aligned. Mean residual {r} m.', 'Plan ausgerichtet. Mittlere Abweichung {r} m.'],
   bp_x: ['Position east', 'Position Ost'], bp_y: ['Position north', 'Position Nord'], bp_rot: ['Rotation', 'Drehung'], bp_scale: ['Scale', 'Maßstab'],
-  bp_scale_line: ['Set scale from a known distance', 'Maßstab über bekannte Strecke'], bp_known: ['Real distance of the line', 'Tatsächliche Länge der Linie'],
+  bp_scale_line: ['Scale: draw a line of known length', 'Maßstab: Linie mit bekannter Länge zeichnen'], bp_known: ['Real length of the line', 'Tatsächliche Länge der Linie'],
+  bp_scale_hint: ['Click both ends of a dimension or a wall whose length you know (zoom in for precision). Then type the real length.', 'Beide Enden einer Bemaßung oder Wand mit bekannter Länge anklicken (für Genauigkeit hineinzoomen). Dann die echte Länge eingeben.'],
+  bp_scaled: ['Blueprint scaled by {k}×.', 'Plan um Faktor {k} skaliert.'], bp_unit: ['Unit', 'Einheit'],
+  bp_north: ['Orient: draw along the north arrow', 'Ausrichten: Linie entlang des Nordpfeils'],
+  bp_north_hint: ['Click the tail of the plan\'s north arrow, then its tip. The blueprint is turned so the arrow points to true north.', 'Erst das Ende, dann die Spitze des Nordpfeils auf dem Plan anklicken. Der Plan wird so gedreht, dass der Pfeil nach geographisch Nord zeigt.'],
+  bp_north_grid: ['Arrow shows grid north (UTM), not true north', 'Pfeil zeigt Gitternord (UTM), nicht geographisch Nord'],
+  bp_turned: ['Blueprint turned by {d}°.', 'Plan um {d}° gedreht.'],
+  bp_paper: ['Drawing scale 1 :', 'Zeichnungsmaßstab 1 :'], bp_paper_hint: ['For PDF plans: enter the scale printed on the plan (e.g. 100 for 1:100).', 'Für PDF-Pläne: den auf dem Plan angegebenen Maßstab eingeben (z. B. 100 für 1:100).'],
   bp_opacity: ['Opacity', 'Deckkraft'], bp_delete: ['Delete blueprint', 'Plan löschen'], bp_fine: ['Fine-tune: drag it, arrow keys move (Shift ×10), Q / E rotate.', 'Feinjustage: ziehen, Pfeiltasten verschieben (Umschalt ×10), Q / E drehen.'],
   lib_module: ['Module', 'Modul'], lib_mount: ['Mounting system', 'Montagesystem'], lib_template: ['Start from', 'Vorlage'],
   lib_maker: ['Manufacturer', 'Hersteller'], lib_pstc: ['Power (STC)', 'Leistung (STC)'], lib_w: ['Width (short side)', 'Breite (kurze Seite)'], lib_h: ['Height (long side)', 'Höhe (lange Seite)'],
@@ -458,7 +465,7 @@ async function addBlueprint(ctx) {
     const v = ctx.v2, wv = v.w / v.scale * 0.6;
     const scale = wv / res.width;
     const tf = { tx: v.cx - res.width * scale / 2, ty: v.cy + res.height * scale / 2, rot: 0, scale };
-    ctx.store.commit(P => P.blueprints.push({ id: res.id, name: res.name, w: res.width, h: res.height, tf, opacity: 0.6, visible: true }), 'blueprint');
+    ctx.store.commit(P => P.blueprints.push({ id: res.id, name: res.name, w: res.width, h: res.height, dpi: res.dpi || null, tf, opacity: 0.6, visible: true }), 'blueprint');
     ctx.select({ kind: 'blueprint', id: res.id });
     tab = 'layers'; ctx.renderPanel();
   } catch (e) { errToast(e); }
@@ -509,20 +516,48 @@ function alignTool(ctx, bp) {
 function scaleLineTool(ctx, bp) {
   ctx.setMode('2d');
   ctx.drawTool('line', async ([a, b]) => {
-    const real = await prompt(t('bp_scale_line'), t('bp_known') + ' [m]', fmt(dist2(a, b), 2));
-    const r = parseFloat(String(real || '').replace(',', '.'));
-    if (!r) return;
-    const k = r / dist2(a, b);
-    ctx.store.commit(P => { const x = P.blueprints.find(q => q.id === bp.id); const c = a; x.tf.tx = c[0] + (x.tf.tx - c[0]) * k; x.tf.ty = c[1] + (x.tf.ty - c[1]) * k; x.tf.scale *= k; }, 'blueprint scale');
-  });
+    const d = dist2(a, b);
+    if (d < 1e-6) return;
+    const o = { len: Math.round(d * 100) / 100, unit: 'm' };
+    const ok = await modal(t('bp_scale_line'), el('div.col', {},
+      field(t('bp_known'), o, 'len', { step: 0.01 }),
+      field(t('bp_unit'), o, 'unit', { options: [{ value: 'm', label: 'm' }, { value: 'cm', label: 'cm' }, { value: 'mm', label: 'mm' }] })),
+      [{ label: t('cancel') }, { label: t('apply'), primary: true, value: true }], { enter: true });
+    const real = +o.len * { m: 1, cm: 0.01, mm: 0.001 }[o.unit];
+    if (!ok || !(real > 0)) return;
+    const k = real / d, c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    ctx.store.commit(P => { const x = P.blueprints.find(q => q.id === bp.id); x.tf.tx = c[0] + (x.tf.tx - c[0]) * k; x.tf.ty = c[1] + (x.tf.ty - c[1]) * k; x.tf.scale *= k; }, 'blueprint scale');
+    toast(t('bp_scaled', '', { k: fmt(k, 3) }), 'ok');
+  }, { hint: t('bp_scale_hint') });
+}
+// north arrow: the drawn line (tail -> tip) is turned to point to true north (or grid north)
+function northTool(ctx, bp, grid) {
+  ctx.setMode('2d');
+  ctx.drawTool('line', ([a, b]) => {
+    if (dist2(a, b) < 1e-6) return;
+    const az = Math.atan2(b[0] - a[0], b[1] - a[1]) * R2D;              // grid azimuth of the line
+    const target = grid ? 0 : -(ctx.conv || 0);                           // true north in grid azimuth
+    let dlt = az - target; dlt = ((dlt + 540) % 360) - 180;               // counter-clockwise turn
+    const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    ctx.store.commit(P => { rotAbout(P.blueprints.find(q => q.id === bp.id), dlt, c); }, 'blueprint north');
+    toast(t('bp_turned', '', { d: fmt(dlt, 1) }), 'ok');
+  }, { hint: t('bp_north_hint') });
+}
+function rotAbout(x, deg, c) {
+  const r = deg * D2R, cs = Math.cos(r), sn = Math.sin(r), dx = x.tf.tx - c[0], dy = x.tf.ty - c[1];
+  x.tf.tx = c[0] + dx * cs - dy * sn; x.tf.ty = c[1] + dx * sn + dy * cs; x.tf.rot += deg;
 }
 function blueprintCard(ctx, bp) {
-  const o = { tx: Math.round(bp.tf.tx * 100) / 100, ty: Math.round(bp.tf.ty * 100) / 100, rot: Math.round(bp.tf.rot * 100) / 100, scale: bp.tf.scale * 1000 };
+  const o = { tx: Math.round(bp.tf.tx * 100) / 100, ty: Math.round(bp.tf.ty * 100) / 100, rot: Math.round(bp.tf.rot * 100) / 100, scale: bp.tf.scale * 1000, grid: false,
+    paper: bp.dpi ? Math.round(bp.tf.scale / (0.0254 / bp.dpi)) : null };
   const upd = (fn, label, live) => ctx.store.commit(P => { const x = P.blueprints.find(q => q.id === bp.id); if (x) fn(x); }, label, live ? { live: true, what: 'live' } : {});
   return el('div.card.col', {},
     el('b', {}, '📐 ' + (bp.name || bp.id)),
     el('button.btn.primary.small', { onclick: () => alignTool(ctx, bp) }, '⌖ ' + t('bp_align')),
+    el('button.btn.small', { onclick: () => northTool(ctx, bp, !!o.grid) }, '🧭 ' + t('bp_north')),
+    field(t('bp_north_grid'), o, 'grid', { check: true }),
     el('button.btn.small', { onclick: () => scaleLineTool(ctx, bp) }, '↔ ' + t('bp_scale_line')),
+    bp.dpi ? field(t('bp_paper'), o, 'paper', { step: 1, title: t('bp_paper_hint'), onchange: v => { if (+v > 0) upd(x => { scaleBp(x, (+v * 0.0254 / x.dpi) / x.tf.scale); }, 'bp paper scale'); } }) : null,
     field(t('bp_x'), o, 'tx', { unit: 'm', step: 0.05, onchange: v => upd(x => { x.tf.tx = +v; }, 'bp') }),
     field(t('bp_y'), o, 'ty', { unit: 'm', step: 0.05, onchange: v => upd(x => { x.tf.ty = +v; }, 'bp') }),
     field(t('bp_rot'), o, 'rot', { unit: '°', step: 0.1, onchange: v => upd(x => { rotBp(x, +v - x.tf.rot); }, 'bp') }),

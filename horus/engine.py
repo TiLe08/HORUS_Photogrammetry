@@ -7,6 +7,14 @@ from pathlib import Path
 import httpx
 from .config import load_settings, CACHE
 from .jobs import Job, Cancelled
+from . import odmplan
+
+
+class OdmError(RuntimeError):
+    """ODM stopped with an error. oom: it looks like it ran out of memory; stage: the stage that failed."""
+    def __init__(self, rc: int, stage: str | None, oom: bool, tail: list[str]):
+        super().__init__("odm_out_of_memory" if oom else f"ODM exited with code {rc} in stage {stage or '?'}. See log.")
+        self.rc, self.stage, self.oom, self.tail = rc, stage, oom, tail
 
 STAGES = [("dataset", 0, 5), ("split", 5, 5), ("merge", 5, 5), ("opensfm", 5, 25), ("openmvs", 25, 50),
           ("odm_filterpoints", 50, 52), ("odm_meshing", 52, 60), ("mvs_texturing", 60, 70),
@@ -54,9 +62,14 @@ def system_info() -> dict:
     info = {"os": platform.system(), "python": sys.version.split()[0], "cpus": os.cpu_count() or 1}
     try:
         import psutil  # optional
-        info["ram_gb"] = round(psutil.virtual_memory().total / 2**30, 1)
+        vm = psutil.virtual_memory()
+        info["ram_gb"] = round(vm.total / 2**30, 1)
+        info["ram_free_gb"] = round(vm.available / 2**30, 1)
+        info["swap_gb"] = round(psutil.swap_memory().total / 2**30, 1)
     except Exception:
         info["ram_gb"] = _ram_gb()
+    if os.environ.get("HORUS_TEST_RAM_GB"):      # for testing the memory levels on a big machine
+        info["ram_gb"] = float(os.environ["HORUS_TEST_RAM_GB"]); info["swap_gb"] = 0.0
     rc, out = _run_quiet(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     info["gpu"] = [l.strip() for l in out.splitlines() if l.strip()] if rc == 0 else []
     native = _which_odm_native(s.get("native_path", ""))
@@ -102,24 +115,30 @@ def pick_mode(info: dict, s: dict) -> str | None:
     return None
 
 
-def estimate(n_images: int, preset: str, info: dict) -> dict:
-    """Rough runtime and memory estimate so the user knows what a 1000-image job means on a laptop."""
+def estimate(n_images: int, preset: str, info: dict, low_memory: bool = False) -> dict:
+    """Runtime, memory and disk estimate, plus the memory level HORUS will use on this computer."""
     per_img = {"preview": 2.0, "standard": 5.0, "high": 11.0}[preset]   # CPU seconds per image, 8 cores
-    ram_per_img = {"preview": 0.012, "standard": 0.028, "high": 0.06}[preset]
     cores = max(1, info.get("cpus") or 4)
     gpu = bool(info.get("gpu"))
-    minutes = n_images * per_img * 8 / cores / 60 * (0.55 if gpu else 1.0) + 3
-    ram = 3 + n_images * ram_per_img
-    disk = n_images * {"preview": 0.012, "standard": 0.03, "high": 0.06}[preset] + 1
+    pl = odmplan.plan(n_images, preset, info, PRESETS[preset], 2 if low_memory else 0)
+    conc = pl["options"].get("max-concurrency") or cores
+    slow = {0: 1.0, 1: 1.1, 2: 0.9, 3: 1.25, 4: 1.6}[pl["level"]] * max(1.0, cores / max(1, conc)) ** 0.5
+    minutes = n_images * per_img * 8 / cores / 60 * (0.55 if gpu else 1.0) * slow + 3
+    disk = n_images * {"preview": 0.012, "standard": 0.03, "high": 0.06}[preset] * (1.4 if "split" in pl["options"] else 1) + 1
     warn = []
-    if info.get("ram_gb") and ram > info["ram_gb"] * 0.85:
+    if pl["level"] >= 3:
+        warn.append("chunked")
+    if pl["need_gb"] > pl["usable_gb"]:
         warn.append("ram")
     if info.get("disk_free_gb") and disk > info["disk_free_gb"]:
         warn.append("disk")
-    return {"minutes": round(minutes), "ram_gb": round(ram, 1), "disk_gb": round(disk, 1), "warnings": warn}
+    return {"minutes": round(minutes), "ram_gb": pl["need_gb"], "ram_full_gb": pl["need_full_gb"],
+            "usable_gb": pl["usable_gb"], "disk_gb": round(disk, 1), "level": pl["level"],
+            "chunk": pl["options"].get("split"), "warnings": warn}
 
 
-def build_args(opts: dict, boundary_file: Path | None, gcp_file: Path | None, info: dict) -> list[str]:
+def build_args(opts: dict, boundary_file: Path | None, gcp_file: Path | None, info: dict,
+               overrides: dict | None = None) -> list[str]:
     preset = PRESETS.get(opts.get("preset", "standard"), PRESETS["standard"])
     o = dict(COMMON) | dict(preset)
     for k in ("orthophoto-resolution", "mesh-size", "feature-quality", "pc-quality"):
@@ -130,10 +149,10 @@ def build_args(opts: dict, boundary_file: Path | None, gcp_file: Path | None, in
         o["max-concurrency"] = s["max_concurrency"]
     if not s.get("use_gpu", True):
         o["no-gpu"] = True
-    if opts.get("low_memory"):
-        o["feature-quality"] = "medium"
-        o["pc-quality"] = "low" if o.get("pc-quality") != "low" else "lowest"
-        o["max-concurrency"] = min(int(o.get("max-concurrency") or 4), 4)
+    for k, v in (overrides or {}).items():
+        if k == "max-concurrency" and o.get(k):
+            v = min(int(v), int(o[k]))
+        o[k] = v
     if boundary_file:
         o["boundary"] = str(boundary_file)
     else:
@@ -154,11 +173,35 @@ def build_args(opts: dict, boundary_file: Path | None, gcp_file: Path | None, in
 
 
 def _progress_from_line(line: str, job: Job, state: dict) -> None:
+    """Map ODM log lines to progress. In split-merge mode every chunk (submodel) runs the whole ODM chain as
+    a child process; those lines are mapped into the range of the outer split stage."""
+    m = re.search(r"Dataset has been split into (\d+) submodels", line)
+    if m:
+        state["sm_total"] = int(m.group(1))
+        return
+    m = re.search(r"Processing submodel_(\d+)", line)
+    if m and state.get("sm_total"):
+        state["sm_idx"], state["inner"] = int(m.group(1)), True
+        return
+    if state.get("inner") and "Finished odm_postprocess stage" in line:
+        state["inner"] = False
+        return
     m = re.search(r"Running (\w+) stage", line)
     if m and m.group(1) in STAGE_RANGE:
-        a, b = STAGE_RANGE[m.group(1)]
-        state["stage"], state["range"] = m.group(1), (a, b)
-        job.update(progress=a, stage=m.group(1), message="")
+        st = m.group(1)
+        a, b = STAGE_RANGE[st]
+        msg = ""
+        if state.get("inner"):
+            k, sm = state.get("sm_idx", 0), state["sm_total"]
+            span = 82 / sm
+            a, b = 8 + span * (k + a / 100), 8 + span * (k + b / 100)
+            msg = f"{k + 1}/{sm}"
+        else:
+            state["outer"] = st
+            if st == "merge" and state.get("sm_total"):
+                a, b = 90, 92
+        state["stage"], state["range"] = st, (a, b)
+        job.update(progress=max(job.progress, a) if state.get("sm_total") else a, stage=st, message=msg)
         return
     a, b = state.get("range", (0, 5))
     if state.get("stage") not in ("opensfm", "openmvs", "mvs_texturing"):
@@ -173,6 +216,13 @@ def _progress_from_line(line: str, job: Job, state: dict) -> None:
             frac = int(m.group(1)) / int(m.group(2))
     if frac is not None and 0 <= frac <= 1:
         job.update(progress=max(job.progress, a + (b - a) * frac * 0.95))
+
+
+def failed_stage(state: dict) -> str | None:
+    """The outer ODM stage that failed (inside split-merge every chunk failure counts as 'split')."""
+    if state.get("outer") == "split" and state.get("sm_total"):
+        return "split"
+    return state.get("outer") or state.get("stage")
 
 
 def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: Path) -> None:
@@ -203,10 +253,14 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
         raise RuntimeError("odm_not_found")
     job.log("$ " + " ".join(cmd))
     state: dict = {}
+    tail: list[str] = []
+    # below-normal priority: the laptop stays usable while ODM works (it only gets slower, never stuck)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    if mode == "native" and platform.system() != "Windows" and shutil.which("nice"):
+        cmd = ["nice", "-n", "10"] + cmd
     with open(logf, "a", encoding="utf-8", errors="replace") as lf:
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="replace", bufsize=1,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                encoding="utf-8", errors="replace", bufsize=1, creationflags=flags)
         prev_cancel = job.on_cancel
         def kill():
             if prev_cancel:
@@ -220,6 +274,9 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
             line = re.sub(r"\x1b\[[0-9;]*m", "", line)
             lf.write(line)
             job.log(line)
+            tail.append(line.strip())
+            if len(tail) > 40:
+                del tail[0]
             try:
                 _progress_from_line(line, job, state)
             except Cancelled:
@@ -229,7 +286,7 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
     if job.cancel_requested:
         raise Cancelled()
     if rc != 0:
-        raise RuntimeError(f"ODM exited with code {rc}. See log.")
+        raise OdmError(rc, failed_stage(state), odmplan.looks_like_oom(rc, tail), tail)
 
 
 def _run_nodeodm(job: Job, work: Path, name: str, args: list[str], logf: Path) -> None:

@@ -25,9 +25,39 @@ addStrings({
   gcp: ['Ground control points (optional)', 'Passpunkte (optional)'], gcp_upload: ['Load gcp_list.txt', 'gcp_list.txt laden'], gcp_loaded: ['GCP file loaded', 'Passpunktdatei geladen'],
   preset: ['Quality', 'Qualität'], 'preset.preview': ['Quick preview', 'Schnelle Vorschau'], 'preset.standard': ['Standard (recommended)', 'Standard (empfohlen)'], 'preset.high': ['High detail', 'Hohe Detailtreue'],
   low_memory: ['Low-memory mode (laptops)', 'Speicherschonend (Laptops)'],
+  mem_mode: ['Memory handling', 'Arbeitsspeicher'], 'mem.auto': ['Automatic: adapt to this computer (recommended)', 'Automatisch an diesen Rechner anpassen (empfohlen)'],
+  'mem.low': ['Low memory from the start (old laptops)', 'Von Anfang an speicherschonend (alte Laptops)'], 'mem.off': ['Off: use the quality exactly as chosen', 'Aus: Qualität genau wie gewählt'],
+  mem_hint: ['If the computer runs out of memory, HORUS does not stop: it continues from where it stopped with lighter settings or in smaller parts. It only gets slower.',
+    'Wenn der Arbeitsspeicher nicht reicht, bricht HORUS nicht ab: es macht an der Stelle mit leichteren Einstellungen oder in kleineren Teilen weiter. Es dauert nur länger.'],
+  'lvl.0': ['Full quality fits into memory', 'Volle Qualität passt in den Arbeitsspeicher'], 'lvl.1': ['Lean settings (fewer parallel processes)', 'Schlanke Einstellungen (weniger parallele Prozesse)'],
+  'lvl.2': ['Low-memory settings', 'Speicherschonende Einstellungen'], 'lvl.3': ['Processed in parts of about {n} images', 'Berechnung in Teilen zu je etwa {n} Bildern'],
+  'lvl.4': ['Smallest parts, one step at a time (slowest)', 'Kleinste Teile, ein Schritt nach dem anderen (am langsamsten)'],
+  est_plan: ['Plan for this computer', 'Plan für diesen Rechner'], est_full: ['full quality would need', 'volle Qualität bräuchte'],
+  warn_chunked: ['Large flight for this computer: it is reconstructed in parts and joined afterwards.', 'Großer Flug für diesen Rechner: er wird in Teilen berechnet und danach zusammengefügt.'],
+  recovered: ['Memory ran short {n}× during the run; HORUS continued with lighter settings (level {l}).', 'Der Arbeitsspeicher wurde {n}× knapp; HORUS hat mit leichteren Einstellungen weitergemacht (Stufe {l}).'],
+  chk_run: ['Check images', 'Bilder prüfen'], chk_title: ['Image check', 'Bildprüfung'],
+  chk_hint: ['Finds images that probably cause problems or add no new data. Nothing is removed automatically: tick the groups you want to exclude.', 'Findet Bilder, die wahrscheinlich Probleme machen oder keine neuen Daten liefern. Es wird nichts automatisch entfernt: die Gruppen ankreuzen, die ausgeschlossen werden sollen.'],
+  chk_none: ['No problems found.', 'Keine Probleme gefunden.'], chk_summary: ['{b} likely problem images, {i} with little new data', '{b} wahrscheinlich problematische Bilder, {i} mit wenig neuen Daten'],
+  chk_review: ['Review', 'Ansehen'], chk_exclude: ['Exclude ticked groups', 'Angekreuzte Gruppen ausschließen'], chk_excluded: ['{n} images excluded.', '{n} Bilder ausgeschlossen.'],
+  chk_sev_bad: ['Likely to cause problems', 'Wahrscheinlich problematisch'], chk_sev_info: ['Little new data', 'Wenig neue Daten'],
+  chk_max_overlap: ['Flag as redundant above forward overlap', 'Als überflüssig markieren ab Überlappung'],
+  'chk.blurry': ['Blurry (motion or focus): sharpness {v} % of the neighbouring images', 'Unscharf (Bewegung oder Fokus): Schärfe {v} % der Nachbarbilder'],
+  'chk.soft': ['Somewhat soft: sharpness {v} % of the neighbouring images', 'Etwas weich: Schärfe {v} % der Nachbarbilder'],
+  'chk.overexposed': ['Overexposed: {v} % of the pixels are white', 'Überbelichtet: {v} % der Pixel sind weiß'],
+  'chk.underexposed': ['Underexposed: {v} % of the pixels are black', 'Unterbelichtet: {v} % der Pixel sind schwarz'],
+  'chk.unreadable': ['File cannot be read', 'Datei nicht lesbar'],
+  'chk.horizon': ['Looks at the horizon (gimbal {v}°): sky and far background confuse the matching', 'Blickt zum Horizont (Gimbal {v}°): Himmel und Hintergrund stören die Zuordnung'],
+  'chk.sky': ['Much sky in the image', 'Viel Himmel im Bild'],
+  'chk.low_alt': ['Takeoff or landing ({v} m above ground)', 'Start oder Landung ({v} m über Grund)'],
+  'chk.other_camera': ['Different camera than the rest of the flight ({d})', 'Andere Kamera als der Rest des Flugs ({d})'],
+  'chk.isolated': ['Isolated: overlaps less than 30 % with any other image', 'Vereinzelt: überlappt mit keinem anderen Bild mehr als 30 %'],
+  'chk.duplicate': ['Taken from the same spot as {o} (hovering)', 'Von derselben Stelle wie {o} aufgenommen (Schweben)'],
+  'chk.redundant': ['{v} % overlap with {o}: adds almost nothing', '{v} % Überlappung mit {o}: bringt kaum etwas Neues'],
+  'chk.outside': ['Does not see the project area', 'Sieht die Projektfläche nicht'],
+  resume: ['Resume where it stopped', 'An der Abbruchstelle fortsetzen'],
   ortho_res: ['Orthophoto resolution', 'Orthofoto-Auflösung'], boundary_buffer: ['Model margin around area', 'Modellrand um die Fläche'],
   estimate: ['Estimate', 'Schätzung'], est_time: ['Time', 'Dauer'], est_ram: ['Memory', 'Arbeitsspeicher'], est_disk: ['Disk', 'Speicherplatz'],
-  warn_ram: ['Likely more memory than this computer has. Use low-memory mode, fewer images, or a processing node.', 'Vermutlich mehr Arbeitsspeicher als vorhanden. Speicherschonend, weniger Bilder oder einen Rechenknoten nutzen.'],
+  warn_ram: ['Very little memory for this flight. It will work in small parts but slowly; closing other programs helps.', 'Sehr wenig Arbeitsspeicher für diesen Flug. Es geht in kleinen Teilen, aber langsam; andere Programme schließen hilft.'],
   warn_disk: ['Not enough free disk space.', 'Nicht genug freier Speicherplatz.'],
   engine: ['Engine', 'Rechenkern'], gpu: ['GPU', 'GPU'], none: ['none', 'keine'],
   start_processing: ['Start modelling', 'Modellierung starten'], cancel_processing: ['Cancel', 'Abbrechen'],
@@ -209,7 +239,8 @@ export async function mount(root, app) {
       el('button.btn.small', { onclick: autoSelect }, '◎ ', t('auto_select')),
       el('button.btn.small', { onclick: () => setInclude(images.filter(i => i.lat != null).map(i => i.key), true) }, t('include_all')),
       el('button.btn.small', { onclick: () => setInclude(images.map(i => i.key), false) }, t('exclude_all')),
-      el('button.btn.small.danger', { onclick: removeExcluded }, t('remove_sel'))),
+      el('button.btn.small.danger', { onclick: removeExcluded }, t('remove_sel')),
+      el('button.btn.small', { id: 'btnCheckImages', onclick: runCheck, title: t('chk_hint') }, '🔍 ', t('chk_run'))),
     el('div.faint', { style: { fontSize: '11.5px' } }, t('sel_hint')),
     thumbs,
     el('h3', {}, t('gcp')),
@@ -225,6 +256,13 @@ export async function mount(root, app) {
     stats.append(el('div', {}, el('b', {}, fmt(images.length)), ' ', t('img_total'), ' · ', fmt(geo.length), ' ', t('img_geo'), ' · ', el('b.ok', {}, fmt(inc.length)), ' ', t('img_inc')));
     if (images.length - geo.length) stats.append(el('div.warn', {}, fmt(images.length - geo.length), ' ', t('img_nogps')));
     if (missing) stats.append(el('div.crit', {}, fmt(missing), ' ', t('img_missing')));
+    const checked = images.filter(i => i.check);
+    if (checked.length) {
+      const fl = (i, sev) => i.include && (i.check.flags || []).some(f => f.sev === sev);
+      const b = images.filter(i => fl(i, 'bad')).length, inf = images.filter(i => !fl(i, 'bad') && fl(i, 'info')).length;
+      stats.append(el('div', { class: b ? 'warn' : 'dim' }, b + inf ? t('chk_summary').replace('{b}', b).replace('{i}', inf) : '✔ ' + t('chk_none'), ' ',
+        b + inf ? el('a', { href: '#', onclick: (e) => { e.preventDefault(); reviewCheck(); } }, t('chk_review')) : null));
+    }
     renderThumbs();
     renderProcess();
   }
@@ -232,7 +270,9 @@ export async function mount(root, app) {
     thumbs.innerHTML = '';
     const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.style.backgroundImage = `url(/api/projects/${pid}/thumbs/${e.target.dataset.k}.jpg)`; io.unobserve(e.target); } }), { root: thumbs });
     for (const im of images) {
-      const d = el('div', { title: im.name + (im.lat == null ? ' (no GPS)' : ''), class: im.include ? '' : 'off', onclick: () => setInclude([im.key], !im.include) });
+      const flags = (im.check && im.check.flags) || [];
+      const sev = flags.some(f => f.sev === 'bad') ? ' flag-bad' : flags.length ? ' flag-info' : '';
+      const d = el('div', { title: im.name + (im.lat == null ? ' (no GPS)' : '') + flags.map(f => '\n• ' + chkText(f)).join(''), class: (im.include ? '' : 'off') + sev, onclick: () => setInclude([im.key], !im.include) });
       d.dataset.k = im.key; thumbs.append(d); io.observe(d);
     }
   }
@@ -242,6 +282,49 @@ export async function mount(root, app) {
     drawCams(); updateStats();
     try { await patch(`/api/projects/${pid}/images`, { keys, include }); } catch (e) { errToast(e); }
     if (preview) preview.refresh();
+  }
+  function chkText(f) {
+    return t('chk.' + f.code).replace('{v}', f.value ?? '').replace('{o}', f.other ?? '').replace('{d}', f.detail ?? '');
+  }
+  async function runCheck() {
+    const o = { max_overlap: 92 };
+    const r = await modal(t('chk_title'), el('div.col', {}, el('div.dim', {}, t('chk_hint')), field(t('chk_max_overlap'), o, 'max_overlap', { unit: '%', step: 1 })),
+      [{ label: t('cancel') }, { label: t('chk_run'), primary: true, value: true }], { enter: true, width: '520px' });
+    if (!r) return;
+    try {
+      const j = await post(`/api/projects/${pid}/images/check`, { max_overlap: o.max_overlap / 100, buffer: 40 });
+      await waitJob(j, (x) => app.status(`${t('chk_title')}: ${Math.round(x.progress)}% ${x.message || ''}`));
+      app.status('');
+      images = await get(`/api/projects/${pid}/images`); drawCams(); updateStats();
+      reviewCheck();
+    } catch (e) { app.status(''); errToast(e); }
+  }
+  async function reviewCheck() {
+    const groups = {};
+    for (const im of images) for (const f of ((im.check && im.check.flags) || [])) (groups[f.code] ||= { sev: f.sev, items: [] }).items.push({ im, f });
+    const order = Object.keys(groups).sort((a, b) => (groups[a].sev === 'bad' ? 0 : 1) - (groups[b].sev === 'bad' ? 0 : 1) || groups[b].items.length - groups[a].items.length);
+    if (!order.length) { toast(t('chk_none'), 'ok'); return; }
+    const pick = {};
+    const body = el('div.col', { style: { maxHeight: '65vh', overflow: 'auto' } }, el('div.dim', {}, t('chk_hint')));
+    for (const code of order) {
+      const g = groups[code];
+      pick[code] = g.sev === 'bad';
+      const th = el('div.thumbs');
+      for (const { im, f } of g.items.slice(0, 60)) {
+        const d = el('div', { title: im.name + '\n' + chkText(f), class: im.include ? '' : 'off', style: { backgroundImage: `url(/api/projects/${pid}/thumbs/${im.key}.jpg)` } });
+        d.onclick = () => window.open(`/api/projects/${pid}/thumbs/${im.key}.jpg`, '_blank');
+        th.append(d);
+      }
+      body.append(el('div.chk-group', {},
+        el('label.row', {}, el('input', { type: 'checkbox', checked: pick[code], onchange: (e) => pick[code] = e.target.checked }),
+          el('b', { class: g.sev === 'bad' ? 'crit' : 'warn' }, `${g.items.length} × `), ' ', t('chk.' + code).replace(/[:(].*$/, '').trim(),
+          el('span.faint', {}, ` · ${t('chk_sev_' + g.sev)}`)),
+        el('div.faint', { style: { fontSize: '11px' } }, chkText(g.items[0].f)), th));
+    }
+    const ok = await modal(t('chk_title'), body, [{ label: t('cancel') }, { label: t('chk_exclude'), primary: true, value: true }], { width: '760px' });
+    if (!ok) return;
+    const keys = [...new Set(order.filter(c => pick[c]).flatMap(c => groups[c].items.map(x => x.im.key)))];
+    if (keys.length) { await setInclude(keys, false); toast(t('chk_excluded').replace('{n}', keys.length), 'ok'); }
   }
   async function autoSelect() {
     if (aoi.length < 3) { toast(t('err.no_aoi'), 'err'); return; }
@@ -293,7 +376,10 @@ export async function mount(root, app) {
   }
 
   // ---------- processing ----------
-  const popts = Object.assign({ preset: 'standard', low_memory: false, boundary_buffer: 30 }, (p.processing && p.processing.options) || {});
+  const popts = Object.assign({ preset: 'standard', memory: 'auto', boundary_buffer: 30 }, (p.processing && p.processing.options) || {});
+  delete popts.resume; delete popts.rerun_from;
+  if (popts.low_memory && !(p.processing.options || {}).memory) popts.memory = 'low';
+  delete popts.low_memory;
   let runningJob = (p.jobs || []).find(j => j.kind === 'photogrammetry' && (j.state === 'running' || j.state === 'queued'));
   async function renderProcess() {
     procBox.innerHTML = '';
@@ -301,23 +387,27 @@ export async function mount(root, app) {
     const est = el('div.card.col', {}, t('loading'));
     procBox.append(
       field(t('preset'), popts, 'preset', { options: ['preview', 'standard', 'high'].map(v => ({ value: v, label: t('preset.' + v) })), onchange: refreshEst }),
-      field(t('low_memory'), popts, 'low_memory', { check: true }),
+      field(t('mem_mode'), popts, 'memory', { options: ['auto', 'low', 'off'].map(v => ({ value: v, label: t('mem.' + v) })), onchange: refreshEst }),
+      el('div.faint', { style: { fontSize: '11px' } }, t('mem_hint')),
       field(t('boundary_buffer'), popts, 'boundary_buffer', { unit: 'm' }),
       est,
-      el('button.btn.primary', { id: 'btnProcess', onclick: start, style: { justifyContent: 'center' } }, '▶ ', t('start_processing')),
+      el('button.btn.primary', { id: 'btnProcess', onclick: () => start(false), style: { justifyContent: 'center' } }, '▶ ', t('start_processing')),
       p.status === 'modelled' || p.status === 'planned' ? el('div.ok', {}, '✔ ', t('model_ready'), ' ', el('a', { href: `#/p/${pid}/model` }, t('to_model'))) : null,
       p.processing && p.processing.state === 'interrupted' ? el('div.warn', {}, t('processing_interrupted')) : null,
+      p.processing && ['interrupted', 'error', 'cancelled'].includes(p.processing.state) ? el('button.btn', { onclick: () => start(true) }, '⟳ ', t('resume')) : null,
+      p.processing && p.processing.state === 'done' && (p.processing.recoveries || []).length ? el('div.dim', {}, t('recovered').replace('{n}', p.processing.recoveries.length).replace('{l}', p.processing.level)) : null,
       p.processing && p.processing.state === 'error' ? el('div.crit', {}, t('processing_failed'), ': ', p.processing.error || '', ' ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); showLog(); } }, t('show_log'))) : null,
       el('div.sp'),
       el('button.btn.small', { onclick: useExisting }, t('use_existing')),
       el('button.btn.small', { onclick: noDrone, title: t('no_drone_hint') }, '🛰 ', t('no_drone')));
     async function refreshEst() {
       try {
-        const e = await get(`/api/projects/${pid}/estimate?preset=${popts.preset}`);
+        const e = await get(`/api/projects/${pid}/estimate?preset=${popts.preset}&memory=${popts.memory}`);
         const s = e.system;
         est.innerHTML = '';
         est.append(
           el('div', {}, `${t('est_time')}: ~${fmtTime(e.minutes * 60)} · ${t('est_ram')}: ~${fmt(e.ram_gb, 0)} GB${s.ram_gb ? ' / ' + fmt(s.ram_gb, 0) : ''} · ${t('est_disk')}: ~${fmt(e.disk_gb, 0)} GB`),
+          el('div', {}, `${t('est_plan')}: ${t('lvl.' + e.level).replace('{n}', e.chunk || '')}` + (e.level ? ` (${t('est_full')} ~${fmt(e.ram_full_gb, 0)} GB)` : '')),
           el('div.dim', {}, `${t('engine')}: ${s.engine || t('none')} · ${t('gpu')}: ${(s.gpu && s.gpu[0]) || t('none')} · CPU: ${s.cpus}`),
           ...e.warnings.map(w => el('div.warn', {}, '⚠ ', t('warn_' + w))));
         if (!s.engine) est.append(el('div.crit', {}, t('err.odm_not_found')));
@@ -349,9 +439,9 @@ export async function mount(root, app) {
       p = app.project = await app.reloadProject(); renderProcess();
     });
   }
-  async function start() {
-    if (p.rasters && p.rasters.ortho && !(await confirmDlg(t('start_processing'), t('restart_confirm'), t('start_processing'), true))) return;
-    try { runningJob = await post(`/api/projects/${pid}/process`, popts); renderProgress(runningJob); } catch (e) { errToast(e); }
+  async function start(resume) {
+    if (resume !== true && p.rasters && p.rasters.ortho && !(await confirmDlg(t('start_processing'), t('restart_confirm'), t('start_processing'), true))) return;
+    try { runningJob = await post(`/api/projects/${pid}/process`, Object.assign({}, popts, resume === true ? { resume: true } : {})); renderProgress(runningJob); } catch (e) { errToast(e); }
   }
   async function showLog() {
     const r = await api(`/api/projects/${pid}/odm-log`);

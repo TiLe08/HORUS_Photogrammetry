@@ -120,7 +120,8 @@ app.status = (msg) => { $('#stMsg').textContent = msg || ''; };
   applyDom();
   try { const s = await get('/api/system'); app.system = s; $('#stVer').textContent = 'HORUS ' + s.version; } catch (e) { toast('Server not reachable', 'err'); }
   try { app.settings = await get('/api/settings'); } catch (e) { app.settings = {}; }
-  await route();
+  routing = routing.then(route);
+  await routing;
   if (!localStorage.getItem('horus.toured')) {
     localStorage.setItem('horus.toured', '1');
     (await import('./tour.js')).startTour('home');

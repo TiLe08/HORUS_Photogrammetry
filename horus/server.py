@@ -351,6 +351,14 @@ def auto_select(pid: str, body: dict = Body(default={})):
     return pipeline.auto_select(pid, float(body.get("buffer", 40)))
 
 
+@app.post("/api/projects/{pid}/images/check")
+def check_images(pid: str, body: dict = Body(default={})):
+    """Look for blurry, badly exposed, sky/horizon, takeoff/landing, duplicate and redundant images."""
+    _pdir(pid)
+    from . import imagecheck
+    return _start(pid, "imagecheck", lambda job: imagecheck.check(job, pid, body))
+
+
 @app.post("/api/projects/{pid}/gcp")
 async def upload_gcp(pid: str, file: UploadFile = File(...)):
     d = _pdir(pid)
@@ -367,11 +375,15 @@ def delete_gcp(pid: str):
 
 # ---- processing ---------------------------------------------------------------------------------
 @app.get("/api/projects/{pid}/estimate")
-def estimate(pid: str, preset: str = "standard"):
+def estimate(pid: str, preset: str = "standard", memory: str = "auto"):
     _pdir(pid)
     n = sum(1 for i in projects.images(pid) if i.get("include"))
     info = engine.system_info()
-    return {"images": n, **engine.estimate(n, preset if preset in engine.PRESETS else "standard", info), "system": info}
+    e = engine.estimate(n, preset if preset in engine.PRESETS else "standard", info, memory == "low")
+    if memory == "off":
+        e |= {"level": 0, "chunk": None, "ram_gb": e["ram_full_gb"],
+              "warnings": [w for w in e["warnings"] if w != "chunked"] + (["ram"] if e["ram_full_gb"] > e["usable_gb"] else [])}
+    return {"images": n, **e, "system": info}
 
 
 @app.post("/api/projects/{pid}/process")
@@ -659,14 +671,19 @@ async def upload_blueprint(pid: str, file: UploadFile = File(...), page: int = F
         pdf = pdfium.PdfDocument(data)
         pg = pdf[min(max(0, page), len(pdf) - 1)]
         im = pg.render(scale=200 / 72).to_pil().convert("RGB")
-        pages = len(pdf)
+        pages, dpi = len(pdf), 200.0
     else:
-        im = Image.open(io.BytesIO(data)).convert("RGBA")
+        im = Image.open(io.BytesIO(data))
+        dpi = float((im.info.get("dpi") or (0, 0))[0] or 0) or None
+        im = im.convert("RGBA")
         pages = 1
+    w0 = im.size[0]
     if max(im.size) > 8000:
         im.thumbnail((8000, 8000))
+    if dpi:
+        dpi = dpi * im.size[0] / w0
     im.save(d / f"{bid}.png")
-    return {"id": bid, "width": im.size[0], "height": im.size[1], "name": file.filename, "pages": pages}
+    return {"id": bid, "width": im.size[0], "height": im.size[1], "name": file.filename, "pages": pages, "dpi": dpi}
 
 
 @app.get("/api/projects/{pid}/blueprints/{bid}.png")

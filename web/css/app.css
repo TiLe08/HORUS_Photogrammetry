@@ -117,6 +117,9 @@ h2{font-size:15px;font-weight:600} h3{font-size:12px;font-weight:600;text-transf
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:4px;max-height:260px;overflow:auto}
 .thumbs div{aspect-ratio:4/3;background:#0a1017 center/cover;border-radius:3px;position:relative;cursor:pointer;border:2px solid transparent}
 .thumbs div.off{opacity:.3} .thumbs div.sel{border-color:var(--acc)}
+.thumbs div.flag-bad{border-color:#e05555} .thumbs div.flag-info{border-color:#d8a93a}
+.chk-group{border:1px solid var(--line2);border-radius:6px;padding:8px;margin-bottom:8px}
+.chk-group .thumbs{max-height:170px;margin-top:6px}
 .leaflet-container{background:#0a0f15!important;font:12px var(--ui)}
 .tour{position:fixed;z-index:300;background:var(--pan);border:1px solid var(--acc);border-radius:9px;padding:14px 16px;max-width:360px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
 .tour-hl{position:fixed;z-index:299;border:2px solid var(--acc);border-radius:7px;box-shadow:0 0 0 9999px rgba(0,0,0,.5);pointer-events:none;transition:.2s}
