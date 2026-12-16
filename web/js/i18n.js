@@ -50,5 +50,6 @@ addStrings({
   'err.folder_not_found': ['Folder not found.', 'Ordner nicht gefunden.'], 'err.no_images': ['No images found in this folder.', 'Keine Bilder in diesem Ordner gefunden.'],
   'err.odm_out_of_memory': ['Even the smallest settings ran out of memory. Select fewer images (image check, area selection), close other programs, or enlarge the Windows page file. "Resume" continues where it stopped.', 'Selbst mit den kleinsten Einstellungen reichte der Arbeitsspeicher nicht. Weniger Bilder auswählen (Bildprüfung, Flächenauswahl), andere Programme schließen oder die Windows-Auslagerungsdatei vergrößern. "Fortsetzen" macht an der Abbruchstelle weiter.'],
   'err.no_textured_mesh': ['ODM finished without a textured 3D model. See the log.', 'ODM ist ohne texturiertes 3D-Modell fertig geworden. Siehe Protokoll.'],
+  'err.scale_check_failed': ['Safety stop: the optimised model would not have exactly the original scale, so nothing was exported. Please send the log to support.', 'Sicherheitsstopp: Das optimierte Modell hätte nicht exakt den ursprünglichen Maßstab, daher wurde nichts exportiert. Bitte das Protokoll an den Support senden.'],
   'err.nothing_to_export': ['Nothing to export.', 'Nichts zu exportieren.'],
 });

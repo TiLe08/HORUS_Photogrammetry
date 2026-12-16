@@ -28,6 +28,14 @@ addStrings({
   po_r_light: ['Light: fast in PV*SOL', 'Leicht: schnell in PV*SOL'], po_r_medium: ['Medium: fine for PV*SOL', 'Mittel: gut für PV*SOL'],
   po_r_heavy: ['Heavy: PV*SOL shading simulation will be slow', 'Schwer: die PV*SOL-Verschattung wird langsam'], po_r_too_big: ['Too big for PV*SOL', 'Zu groß für PV*SOL'],
   po_export_now: ['Export with these settings', 'Mit diesen Einstellungen exportieren'],
+  po_flat: ['Make roofs and facades exactly flat', 'Dächer und Fassaden exakt eben machen'],
+  po_flat_hint: ['Snaps the model onto the planes of the surfaces from step 3, like a CAD model. Only points closer to a plane than the tolerance move, and only up/down (roofs) or sideways (facades). Chimneys, dormers, parapets and anything else that sticks out further keep their exact shape. Ridges and eaves become straight.',
+    'Legt das Modell auf die Ebenen der Flächen aus Schritt 3, wie ein CAD-Modell. Nur Punkte, die näher als die Toleranz an einer Ebene liegen, werden verschoben, und nur nach oben/unten (Dächer) bzw. seitlich (Fassaden). Schornsteine, Gauben, Attiken und alles, was weiter herausragt, behalten ihre exakte Form. First- und Traufkanten werden gerade.'],
+  po_flat_roofs: ['Roofs', 'Dächer'], po_flat_facades: ['Facades', 'Fassaden'], po_flat_tol: ['Counts as flat within', 'Gilt als eben innerhalb'],
+  po_flat_edges: ['Straighten ridges and eaves', 'First- und Traufkanten begradigen'],
+  po_flat_res: ['Flattened {s} surfaces: {n} points moved by at most {m} cm; everything higher stays as it is.', '{s} Flächen geebnet: {n} Punkte um höchstens {m} cm verschoben; alles Höhere bleibt unverändert.'],
+  po_scale_ok: ['Scale check passed: scale {k} (1 = unchanged), no shift. Distances in the model are unchanged.', 'Maßstabsprüfung bestanden: Maßstab {k} (1 = unverändert), keine Verschiebung. Abstände im Modell sind unverändert.'],
+  po_no_surfaces: ['No roofs or facades detected yet (step 3).', 'Noch keine Dächer oder Fassaden erkannt (Schritt 3).'],
   out_report: ['PDF report', 'PDF-Bericht'], out_lang: ['Report language', 'Berichtssprache'], out_notes: ['Notes for the report', 'Anmerkungen für den Bericht'],
   out_imgs: ['Include pictures', 'Bilder einfügen'], out_img2d: ['Site plan (2D)', 'Lageplan (2D)'], out_img3d: ['3D view', '3D-Ansicht'], out_imgheat: ['Irradiation map', 'Einstrahlungskarte'],
   out_make_report: ['Create PDF report', 'PDF-Bericht erstellen'], out_no_results: ['Run the simulation first (step 5) so the report contains yields.', 'Zuerst die Simulation starten (Schritt 5), damit der Bericht Erträge enthält.'],
@@ -54,7 +62,14 @@ addStrings({
 
 const ropt = { lang: null, notes: '', img2d: true, img3d: true, imgheat: true };
 const mopt = { format: 'obj', preset: 'pvsol', include_model: true, buildings: true, modules: false, obstacles: false, crop: true, crop_buffer: 5, texture_size: 4096, up: 'y' };
-const popt = { budget: '200000', max_vertices: 200000, detail_radius: 10, context_radius: 80, far: 'coarse', share: 70, min_part_area: 4, f_modules: true, f_surfaces: true, f_buildings: true, f_area: false };
+const popt = { budget: '200000', max_vertices: 200000, detail_radius: 10, context_radius: 80, far: 'coarse', share: 70, min_part_area: 4, f_modules: true, f_surfaces: true, f_buildings: true, f_area: false,
+  flat: false, flat_roofs: true, flat_facades: true, flat_tol: 10, flat_edges: true };
+function flatSurfaces(ctx) {
+  if (!popt.flat) return [];
+  const want = new Set([...(popt.flat_roofs ? ['roof', 'flat_roof'] : []), ...(popt.flat_facades ? ['facade'] : [])]);
+  return ctx.store.surfaces(ctx.conv).filter(S => !S.planned && want.has(S.cls) && S.outline && S.outline.length >= 3)
+    .map(S => ({ normal: S.normal, origin: S.origin, u: S.u, outline: S.outline, holes: S.holes || [], cls: S.cls }));
+}
 // polygons (local x/y) around which the PV*SOL optimiser keeps full detail
 function focusPolys(ctx) {
   const P = ctx.store.plan, out = [];
@@ -67,11 +82,12 @@ function focusPolys(ctx) {
   return out;
 }
 function optBody(ctx) {
-  return { max_vertices: +popt.max_vertices, detail_radius: +popt.detail_radius, context_radius: +popt.context_radius, far: popt.far, detail_share: popt.share / 100, min_part_area: +popt.min_part_area };
+  return { max_vertices: +popt.max_vertices, detail_radius: +popt.detail_radius, context_radius: +popt.context_radius, far: popt.far, detail_share: popt.share / 100, min_part_area: +popt.min_part_area,
+    planarize: !!popt.flat, plane_tol: Math.max(1, Math.min(50, +popt.flat_tol || 10)) / 100, sharpen_edges: !!popt.flat_edges };
 }
 function exportBody(ctx) {
   return Object.assign({}, mopt, { extra: extraParts(ctx, mopt), blueprints: ctx.store.plan.blueprints.map(b => ({ id: b.id, affine: bpAffine(b.tf) })),
-    optimize: optBody(ctx), focus: mopt.preset === 'pvsol' ? focusPolys(ctx) : [], focus_area: popt.f_area });
+    optimize: optBody(ctx), focus: mopt.preset === 'pvsol' ? focusPolys(ctx) : [], focus_area: popt.f_area, surfaces: mopt.preset === 'pvsol' ? flatSurfaces(ctx) : [] });
 }
 function optimiseBox(ctx) {
   const box = el('div.card.col', { style: { gap: '4px' } });
@@ -87,6 +103,12 @@ function optimiseBox(ctx) {
       field(t('po_far'), popt, 'far', { options: [{ value: 'coarse', label: t('po_far_coarse') }, { value: 'remove', label: t('po_far_remove') }] }),
       field(t('po_share'), popt, 'share', { unit: '%', step: 5, min: 10, max: 95 }),
       field(t('po_loose'), popt, 'min_part_area', { unit: 'm²', step: 1, min: 0 }),
+      field(t('po_flat'), popt, 'flat', { check: true, onchange: draw }),
+      popt.flat ? el('div.faint', { style: { fontSize: '11px' } }, t('po_flat_hint')) : null,
+      popt.flat ? el('div.row.wrap', { style: { gap: '2px 10px' } }, field(t('po_flat_roofs'), popt, 'flat_roofs', { check: true }), field(t('po_flat_facades'), popt, 'flat_facades', { check: true })) : null,
+      popt.flat ? field(t('po_flat_tol'), popt, 'flat_tol', { unit: 'cm', step: 1, min: 1, max: 50 }) : null,
+      popt.flat ? field(t('po_flat_edges'), popt, 'flat_edges', { check: true }) : null,
+      popt.flat && !ctx.store.surfaces(ctx.conv).some(S => !S.planned && ['roof', 'flat_roof', 'facade'].includes(S.cls)) ? el('div.warn', { style: { fontSize: '11px' } }, t('po_no_surfaces')) : null,
       el('button.btn.small', { onclick: (e) => previewOpt(ctx, e.target) }, '👁 ' + t('po_preview'))].filter(Boolean));
   };
   draw();
@@ -107,6 +129,8 @@ async function previewOpt(ctx, btn) {
     el('div', { class: { light: 'ok', medium: 'ok', heavy: 'warn', too_big: 'crit' }[r.rating] }, '● ', t('po_r_' + r.rating)),
     el('div', {}, t('po_stats').replace('{v}', fmt(r.total_vertices)).replace('{p}', pct).replace('{f}', fmt(r.faces)).replace('{mb}', fmt(r.est_mb, 0))),
     el('div.dim', {}, t('po_zones').replace('{a}', fmt(r.zone_faces[0])).replace('{b}', fmt(r.zone_faces[1])).replace('{c}', fmt(r.zone_faces[2]))),
+    r.scale_check ? el('div.ok', {}, '✔ ', t('po_scale_ok').replace('{k}', r.scale_check.scale.toFixed(5))) : null,
+    r.planarize ? el('div', {}, t('po_flat_res').replace('{s}', r.planarize.planes).replace('{n}', fmt(r.planarize.moved_vertices)).replace('{m}', fmt(r.planarize.max_shift_m * 100, 1))) : null,
     el('div.faint', {}, t('po_legend')),
     field(t('po_wire'), wire, 'on', { check: true, onchange: v => { scene && scene.traverse(o => { if (o.material) o.material.wireframe = v; }); viewer.requestRender(); } }));
   let viewer = null, scene = null;

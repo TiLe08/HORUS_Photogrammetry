@@ -87,6 +87,49 @@ class LowMemoryTest(unittest.TestCase):
         self.assertGreater(dens[1], dens[2])
 
 
+class FlatRoofTest(unittest.TestCase):
+    def _roof(self):
+        rng = np.random.default_rng(1)
+        n = 160
+        xs, ys = np.meshgrid(np.linspace(-5, 5, n), np.linspace(-4, 4, n))
+        chim = (np.abs(xs - 1.5) < 0.3) & (np.abs(ys + 2) < 0.3)
+        z = 3 - 0.75 * np.abs(ys) + np.where(chim, 1.0, 0) + rng.normal(0, 0.03, xs.shape)
+        V = np.stack([xs.ravel(), ys.ravel(), z.ravel()], 1)
+        idx = np.arange(n * n).reshape(n, n)
+        a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
+        F = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]).astype(np.int32)
+        S = []
+        for sg in (1, -1):
+            nrm = np.array([0, sg * 0.75, 1.0]); nrm /= np.linalg.norm(nrm)
+            S.append({"normal": nrm.tolist(), "origin": [0, 0, 3.0],
+                      "outline": [[-5, 0, 3], [5, 0, 3], [5, sg * 4, 0], [-5, sg * 4, 0]]})
+        return V, F, S, chim
+
+    def test_planes_flat_chimney_kept_scale_unchanged(self):
+        from horus import pvsol_opt
+        V, F, S, chim = self._roof()
+        r = pvsol_opt.optimize(Mesh(V, F), {"max_vertices": 6000, "planarize": True, "plane_tol": 0.1},
+                               [[[-6, -6], [6, -6], [6, 6], [-6, 6]]], surfaces=S)
+        Vo = r["mesh"].V
+        self.assertTrue(r["stats"]["scale_check"]["ok"])
+        self.assertAlmostEqual(r["stats"]["scale_check"]["scale"], 1.0, places=3)
+        cm = (np.abs(Vo[:, 0] - 1.5) < 0.5) & (np.abs(Vo[:, 1] + 2) < 0.5)
+        self.assertAlmostEqual(Vo[cm, 2].max(), V[chim.ravel(), 2].max(), places=2)   # chimney height kept
+        nrm = np.array(S[1]["normal"])
+        res = np.abs((Vo[(Vo[:, 1] < 0) & ~cm] - [0, 0, 3]) @ nrm)
+        self.assertLess(np.percentile(res, 95), 0.01)                                # roof flat to < 1 cm
+        # footprint unchanged: extents in x/y identical within 1 cm
+        self.assertTrue(np.allclose(Vo[:, :2].min(0), V[:, :2].min(0), atol=0.01))
+        self.assertTrue(np.allclose(Vo[:, :2].max(0), V[:, :2].max(0), atol=0.01))
+
+    def test_scale_check_catches_scaling(self):
+        from horus import pvsol_opt
+        V, F, S, _ = self._roof()
+        self.assertTrue(pvsol_opt.verify_scale(V, V[::7])["ok"])
+        self.assertFalse(pvsol_opt.verify_scale(V, V[::7] * 1.01)["ok"])
+        self.assertFalse(pvsol_opt.verify_scale(V, V[::7] + [0.3, 0, 0])["ok"])
+
+
 class ApiTest(unittest.TestCase):
     def test_project_lifecycle(self):
         c = TestClient(app)

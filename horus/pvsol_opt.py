@@ -21,7 +21,181 @@ ZONE_COLORS = [[0.30, 0.80, 0.45], [0.30, 0.60, 0.95], [0.55, 0.55, 0.60]]
 
 def defaults() -> dict:
     return {"max_vertices": 200_000, "detail_radius": 10.0, "context_radius": 80.0, "far": "coarse",
-            "detail_share": 0.7, "min_part_area": 4.0}
+            "detail_share": 0.7, "min_part_area": 4.0,
+            "planarize": False, "plane_tol": 0.10, "sharpen_edges": True}
+
+
+# ---- exact planes for detected roofs and facades ------------------------------------------------------
+def planarize(V: np.ndarray, F: np.ndarray, surfaces: list, tol: float = 0.10, sharpen: bool = True,
+              edges_ok: bool = False) -> tuple:
+    """Snap the mesh onto the planes of the detected surfaces, like a CAD model.
+
+    Only vertices within `tol` of a surface plane AND inside its outline move, and only along the plane
+    normal. Anything that sticks out further (chimneys, dormers, parapets, vents, snow guards) keeps its
+    exact shape and height. Vertices close to two or three planes (ridges, eaves, hips, wall-roof edges)
+    go to the intersection line/point (only on the simplified mesh, edges_ok=True, where vertices are far
+    apart, so no triangle can fold). Nothing is scaled: roof vertices move only vertically, facade
+    vertices only horizontally, by at most 2 x `tol` (default 10 cm).
+    Returns (new V, info)."""
+    from .meshops import point_in_poly, fit_plane
+    tol = float(min(max(tol, 0.01), 0.5))
+    V0 = V
+    V = V.copy()
+    nV = len(V)
+    # vertex normals to avoid snapping walls of a chimney onto the roof plane
+    a, b, c = (V[F[:, i]] for i in range(3))
+    fn = np.cross(b - a, c - a)
+    vn = np.zeros_like(V)
+    for i in range(3):
+        np.add.at(vn, F[:, i], fn)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1), 1e-12)[:, None]
+    claims: list[list[int]] = [[] for _ in range(nV)]
+    planes = []
+    for s in surfaces:
+        n = np.asarray(s["normal"], float)
+        n = n / max(np.linalg.norm(n), 1e-12)
+        o = np.asarray(s["origin"], float)
+        u = np.asarray(s.get("u") or np.cross(n, [0, 0, 1] if abs(n[2]) < 0.9 else [1, 0, 0]), float)
+        u = u / max(np.linalg.norm(u), 1e-12)
+        w = np.cross(n, u)
+        out = np.asarray(s["outline"], float)
+        if len(out) < 3:
+            continue
+        ost = np.stack([(out - o) @ u, (out - o) @ w], 1)
+        lo, hi = ost.min(0) - tol, ost.max(0) + tol
+        rel = V - o
+        st = np.stack([rel @ u, rel @ w], 1)
+        box = (st[:, 0] >= lo[0]) & (st[:, 0] <= hi[0]) & (st[:, 1] >= lo[1]) & (st[:, 1] <= hi[1]) & \
+            (np.abs(rel @ n) <= max(0.5, 3 * tol))
+        idx = np.nonzero(box)[0]
+        if not len(idx):
+            continue
+        from shapely.geometry import Polygon
+        poly = Polygon(ost).buffer(tol)
+        if poly.is_empty:
+            continue
+        ring = np.asarray(poly.exterior.coords if poly.geom_type == "Polygon" else
+                          max(poly.geoms, key=lambda g: g.area).exterior.coords)
+        inside = point_in_poly(st[idx, 0], st[idx, 1], ring)
+        for h in s.get("holes") or []:
+            h = np.asarray(h, float)
+            if len(h) >= 3:
+                hst = np.stack([(h - o) @ u, (h - o) @ w], 1)
+                inside &= ~point_in_poly(st[idx, 0], st[idx, 1], hst)
+        idx = idx[inside]
+        # refit the plane to this mesh (robust, so chimneys and noise do not tilt it); keep the detected
+        # plane if the fit disagrees by more than 10 degrees or there are too few points
+        if len(idx) >= 12:
+            try:
+                nf, df, inl = fit_plane(V[idx], tol=max(0.03, tol / 2))
+                if nf @ n < 0:
+                    nf, df = -nf, -df
+                if nf @ n > np.cos(np.radians(10)) and inl.sum() >= 0.4 * len(idx):
+                    n, o = nf, -df * nf
+            except ValueError:
+                pass
+        dist = (V[idx] - o) @ n
+        keep = (np.abs(dist) <= tol) & (np.abs(vn[idx] @ n) > 0.3)   # not a chimney wall
+        idx = idx[keep]
+        if not len(idx):
+            continue
+        k = len(planes)
+        planes.append((n, float(n @ o)))
+        for vi in idx:
+            claims[vi].append(k)
+    moved = 0
+    max_shift = 0.0
+
+    def along_axis(p, n, d):
+        # move along the coordinate direction closest to the normal: vertical for roofs, horizontal for
+        # facades. The position on the roof (x, y) or along the wall stays exactly where it was, so the
+        # footprint and all distances in plan are untouched and no triangle can fold over.
+        if abs(n[2]) >= 0.5:
+            return p - np.array([0, 0, (n @ p - d) / n[2]])
+        h = np.array([n[0], n[1], 0.0])
+        h /= max(np.linalg.norm(h), 1e-12)
+        return p - h * ((n @ p - d) / (n @ h))
+
+    for vi in range(nV):
+        cl = claims[vi]
+        if not cl:
+            continue
+        p = V[vi].copy()
+        if len(cl) > 1 and sharpen and edges_ok:
+            # closest point on the intersection of up to 3 planes (min |q-p|^2 s.t. N q = d)
+            N = np.array([planes[k][0] for k in cl[:3]])
+            dv = np.array([planes[k][1] for k in cl[:3]])
+            if np.linalg.matrix_rank(N, tol=0.15) == len(N):
+                lam = np.linalg.solve(N @ N.T, N @ p - dv)
+                q = p - N.T @ lam
+            else:
+                cl = cl[:1]
+        if len(cl) == 1 or not (sharpen and edges_ok):
+            cand_q = [along_axis(p, *planes[k]) for k in cl]
+            q = min(cand_q, key=lambda x: float(np.linalg.norm(x - p)))
+        sh = float(np.linalg.norm(q - p))
+        if sh <= tol * 2.0:                    # never more than twice the tolerance (steep roofs, edges)
+            V[vi] = q
+            moved += 1
+            # report the distance to the plane (what the tolerance limits), not the vertical travel
+            max_shift = max(max_shift, max(abs(planes[k][0] @ p - planes[k][1]) for k in cl))
+    # never fold a triangle: where a move flipped a face (e.g. a ridge vertex pulled across the ridge),
+    # put that face's vertices back where they were
+    reverted = 0
+    if len(F):
+        a0, b0, c0 = (V0[F[:, i]] for i in range(3))
+        n0 = np.cross(b0 - a0, c0 - a0)
+        for _ in range(12):
+            a1, b1, c1 = (V[F[:, i]] for i in range(3))
+            bad = np.einsum("ij,ij->i", n0, np.cross(b1 - a1, c1 - a1)) <= 0
+            bad &= np.linalg.norm(n0, axis=1) > 1e-12
+            if not bad.any():
+                break
+            # put back only the vertex of each folded face that moved furthest
+            shift = np.linalg.norm(V - V0, axis=1)
+            fb = F[bad]
+            vi = np.unique(fb[np.arange(len(fb)), np.argmax(shift[fb], 1)])
+            vi = vi[shift[vi] > 0]
+            if not len(vi):
+                break
+            reverted += len(vi)
+            V[vi] = V0[vi]
+    moved = int((np.abs(V - V0).sum(1) > 0).sum())
+    return V, {"planes": len(planes), "reverted": reverted, "moved_vertices": moved, "max_shift_m": round(float(max_shift), 3)}
+
+
+# ---- scale safeguard ------------------------------------------------------------------------------------
+def verify_scale(V_in: np.ndarray, V_out: np.ndarray) -> dict:
+    """Prove that simplification did not scale or shift the model.
+
+    1. Every output vertex is matched to its nearest input vertex; a similarity transform (Umeyama) fitted
+       to these pairs must have scale 1 (+-0.1 %) and no shift/rotation beyond centimetres.
+    2. The footprint of the output must lie within the footprint of the input (+ 25 cm)."""
+    from scipy.spatial import cKDTree
+    if len(V_out) < 10:
+        return {"ok": True, "scale": 1.0}
+    tree = cKDTree(V_in)
+    sel = V_out if len(V_out) <= 60000 else V_out[np.random.default_rng(0).choice(len(V_out), 60000, False)]
+    dist, j = tree.query(sel)
+    A, B = sel, V_in[j]
+    ma, mb = A.mean(0), B.mean(0)
+    A0, B0 = A - ma, B - mb
+    U, S, Vt = np.linalg.svd(B0.T @ A0 / len(A))
+    D = np.eye(3)
+    if np.linalg.det(U @ Vt) < 0:
+        D[2, 2] = -1
+    var_a = (A0 ** 2).sum() / len(A)
+    scale = float(np.trace(np.diag(S) @ D) / var_a) if var_a > 0 else 1.0
+    shift = float(np.linalg.norm(mb - scale * (U @ D @ Vt) @ ma))
+    lo_i, hi_i = V_in.min(0), V_in.max(0)
+    lo_o, hi_o = V_out.min(0), V_out.max(0)
+    # footprint (x, y) must stay inside the original; height may differ a little where strong
+    # simplification of far-away bumps (trees) moves a vertex, which is shape, not scale
+    ext_ok = bool(np.all(lo_o[:2] >= lo_i[:2] - 0.25) and np.all(hi_o[:2] <= hi_i[:2] + 0.25)
+                  and lo_o[2] >= lo_i[2] - 1.0 and hi_o[2] <= hi_i[2] + 1.0)
+    ok = abs(scale - 1) <= 0.001 and shift <= 0.05 and ext_ok
+    return {"ok": ok, "scale": round(scale, 6), "shift_m": round(shift, 3), "extents_ok": ext_ok,
+            "dev_p95_m": round(float(np.percentile(dist, 95)), 3), "dev_max_m": round(float(dist.max()), 3)}
 
 
 def _distance_to_focus(cxy: np.ndarray, focus: list, cell: float = 0.5) -> np.ndarray:
@@ -63,6 +237,14 @@ def _simplify(V: np.ndarray, F: np.ndarray, target: int, lock_border: bool = Tru
         s.setMesh(V.astype(np.float64), F.astype(np.int32))
         s.simplify_mesh(target_count=int(target), aggressiveness=7, preserve_border=lock_border, verbose=False)
         V2, F2, _ = s.getMesh()
+        if len(F2) > 1.3 * target and len(F2) > 1000:
+            # safety net: nearly coplanar float noise can stall the simplifier; 0.1 mm rounding fixes it
+            s = pyfqmr.Simplify()
+            s.setMesh(np.round(V.astype(np.float64), 4), F.astype(np.int32))
+            s.simplify_mesh(target_count=int(target), aggressiveness=7, preserve_border=lock_border, verbose=False)
+            V3, F3, _ = s.getMesh()
+            if len(F3) < len(F2):
+                V2, F2 = V3, F3
         return np.asarray(V2, np.float64), np.asarray(F2, np.int32)
     except ImportError:                       # fallback: no border locking (may leave hairline cracks)
         import fast_simplification
@@ -91,8 +273,14 @@ def _weld(Vs, Fs):
     return V[first], F2[ok].astype(np.int32), ok
 
 
-def optimize(model: Mesh, opts: dict, focus: list, extra_vertices: int = 0, progress=None) -> dict:
-    """Returns {"mesh": Mesh (V,F), "zone": per-face zone id, "stats": {...}}."""
+class ScaleCheckFailed(RuntimeError):
+    pass
+
+
+def optimize(model: Mesh, opts: dict, focus: list, extra_vertices: int = 0, progress=None,
+             surfaces: list | None = None) -> dict:
+    """Returns {"mesh": Mesh (V,F), "zone": per-face zone id, "stats": {...}}. Raises ScaleCheckFailed if the
+    result is not at the same scale and position as the input (it never should be)."""
     o = defaults() | {k: v for k, v in (opts or {}).items() if v is not None}
     maxv = int(min(PVSOL_MAX_VERTICES, max(5000, int(o["max_vertices"]))))
     budget_v = max(3000, maxv - extra_vertices)
@@ -107,6 +295,14 @@ def optimize(model: Mesh, opts: dict, focus: list, extra_vertices: int = 0, prog
         keep = comp_area[lab] >= float(o["min_part_area"])
         if keep.sum() > 0.5 * len(F):
             V, F = _sub(V, F, keep)
+    V_ref = V
+    plan_info = None
+    if o.get("planarize") and surfaces:
+        if progress:
+            progress(5, "planes")
+        # planes are applied after simplification (below): the quadric simplifier stalls on meshes that
+        # are almost exactly planar, and on the sparse result no snap can fold a triangle
+        plan_info = {"planes": 0, "moved_vertices": 0, "max_shift_m": 0.0}
     if progress:
         progress(10, "zones")
     # 2. zones by distance to the PV focus
@@ -147,6 +343,14 @@ def optimize(model: Mesh, opts: dict, focus: list, extra_vertices: int = 0, prog
         if len(Vo) <= budget_v:
             break
         scale *= 0.85 * budget_v / len(Vo)
+    if plan_info is not None:
+        # after simplification the vertices are far apart: snap again (QEM may leave cm-level offsets) and
+        # move vertices on ridges, hips and eaves onto the exact intersection lines
+        Vo, plan_info = planarize(Vo, Fo, surfaces, float(o["plane_tol"]), bool(o.get("sharpen_edges", True)), True)
+    check = verify_scale(V_ref, Vo)
+    if not check["ok"]:
+        raise ScaleCheckFailed(f"scale_check_failed: scale {check['scale']}, shift {check['shift_m']} m")
+    stats |= {"scale_check": check, "planarize": plan_info}
     stats |= {"vertices": int(len(Vo)), "faces": int(len(Fo)), "budget_vertices": int(budget_v),
               "zone_faces": [int((zo == z).sum()) for z in range(3)], "zone_input": [int(x) for x in n],
               "max_vertices": maxv}

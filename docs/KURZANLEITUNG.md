@@ -51,6 +51,8 @@ Auf jedem Bildschirm zeigt **F1** eine Einführung. **Strg+Z / Strg+Y** machen �
 ## 6. Bericht & Export
 * **PDF-Bericht** auf Deutsch oder Englisch (Firmenlogo unter ⚙ Einstellungen).
 * **3D-Modell** für PV*SOL: Voreinstellung *PV*SOL*, Format OBJ. Unter *PV*SOL-Optimierung* Größe
-  (100k–480k Punkte) und Detailzonen wählen, mit **Optimierung ansehen** prüfen. In PV*SOL unter 3D-Planung
+  (100k–480k Punkte) und Detailzonen wählen, mit **Optimierung ansehen** prüfen.
+  *Dächer und Fassaden exakt eben machen* glättet erkannte Flächen (Toleranz z. B. 10 cm);
+  Schornsteine & Co. bleiben erhalten. Der Maßstab wird bei jedem Export automatisch geprüft. In PV*SOL unter 3D-Planung
   importieren (`.obj`, `.mtl` und `.jpg` im selben Ordner lassen).
 * Orthofoto/DSM/DTM als GeoTIFF oder JPEG, Modulbelegung als DXF/GeoJSON/CSV.

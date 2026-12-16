@@ -308,8 +308,10 @@ def fit_plane(P: np.ndarray, iters: int = 200, tol: float = 0.05, rng=None):
     return n, d, np.abs(P @ n + d) < tol
 
 
-def op_flatten(mesh: Mesh, sel: dict, tol: float = 0.15) -> Mesh:
-    """Project the selected vertices onto their best-fit plane (clean up wavy roofs)."""
+def op_flatten(mesh: Mesh, sel: dict, tol: float = 0.15, keep_above: float | None = None) -> Mesh:
+    """Project the selected vertices onto their best-fit plane (clean up wavy roofs). Vertices further than
+    keep_above (default 2 x tol) from the plane are left alone, so chimneys and dormers in the selection keep
+    their shape; vertices only move along the plane normal (no change of scale)."""
     out = mesh.copy()
     fm = select_faces(out, sel)
     vi = np.unique(out.F[fm])
@@ -317,7 +319,9 @@ def op_flatten(mesh: Mesh, sel: dict, tol: float = 0.15) -> Mesh:
         return out
     n, d, _ = fit_plane(out.V[vi], tol=tol)
     dist = out.V[vi] @ n + d
-    out.V[vi] -= dist[:, None] * n
+    lim = keep_above if keep_above is not None else 2 * tol
+    near = np.abs(dist) <= lim
+    out.V[vi[near]] -= dist[near][:, None] * n
     return out
 
 

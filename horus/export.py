@@ -88,7 +88,8 @@ def export_model(job: Job, pid: str, opts: dict) -> dict:
         if opts.get("max_vertices"):
             oo.setdefault("max_vertices", opts["max_vertices"])
         res = pvsol_opt.optimize(model, oo, _focus(opts, p, frame), extra_v,
-                                 progress=lambda pr, st: job.update(progress=8 + pr * 0.12, stage=st))
+                                 progress=lambda pr, st: job.update(progress=8 + pr * 0.12, stage=st),
+                                 surfaces=opts.get("surfaces"))
         simple, opt_stats = res["mesh"], res["stats"]
     else:
         simple = model
@@ -144,6 +145,11 @@ def export_model(job: Job, pid: str, opts: dict) -> dict:
         V = out_mesh.V
         out_mesh = Mesh(np.stack([V[:, 0], V[:, 2], -V[:, 1]], 1), out_mesh.F, out_mesh.UV, out_mesh.FT, out_mesh.M,
                         out_mesh.materials)
+    # scale guard for the written file: the output must have exactly the extents of the geometry it came from
+    src_lo, src_hi = combined.V.min(0), combined.V.max(0)
+    chk = out_mesh.V if up != "y" else np.stack([out_mesh.V[:, 0], -out_mesh.V[:, 2], out_mesh.V[:, 1]], 1)
+    if not (np.allclose(chk.min(0), src_lo, atol=1e-3) and np.allclose(chk.max(0), src_hi, atol=1e-3)):
+        raise RuntimeError("scale_check_failed: written geometry differs from the model")
     job.update(progress=92, stage="write")
     (folder / "georeference.txt").write_text(_georef_txt(frame, up), encoding="utf-8")
     files = []
@@ -216,7 +222,8 @@ def preview_pvsol(job: Job, pid: str, opts: dict) -> dict:
     extra_v = sum(len(m.V) for m in extra)
     oo = dict(opts.get("optimize") or {})
     res = pvsol_opt.optimize(model, oo, _focus(opts, p, frame), extra_v,
-                             progress=lambda pr, st: job.update(progress=5 + pr * 0.85, stage=st))
+                             progress=lambda pr, st: job.update(progress=5 + pr * 0.85, stage=st),
+                             surfaces=opts.get("surfaces"))
     m, zone = res["mesh"], res["zone"]
     parts = []
     names = ["detail", "context", "far"]

@@ -84,6 +84,15 @@ modules, PV surfaces and planned buildings, a coarser shading zone around them, 
 (or nothing) beyond. Size (100k–480k points), zone radii and the detail share are adjustable;
 *Preview optimisation* shows the result with its triangles and point count before exporting.
 
+*Make roofs and facades exactly flat* snaps the model onto the planes of the surfaces from step 3:
+only points within the tolerance (default 10 cm) of a plane move, roofs only vertically and facades only
+horizontally, so chimneys, dormers and parapets keep their exact shape and the footprint does not change.
+Ridges and eaves are straightened; no triangle is allowed to fold.
+
+**Scale guarantee:** every optimised model is compared with the original (similarity fit of the
+vertices: scale must be 1 ± 0.1 %, no shift, footprint unchanged) and the written file is compared with
+the optimised geometry. If either check fails the export stops instead of writing a wrong model.
+
 ## Keyboard
 
 | Key | Action |
