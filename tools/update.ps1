@@ -48,7 +48,18 @@ try {
   Expand-Archive $zip -DestinationPath $tmp -Force
   $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
   $new = Get-Content (Join-Path $src.FullName "VERSION")
-  if ($new -eq $old) { Write-Host "Already up to date ($old)." -ForegroundColor Green; exit 0 }
+  # compare the files themselves, not only the version number: fixes between versions count too
+  $changed = 0
+  foreach ($f in Get-ChildItem $src.FullName -Recurse -File -Force) {
+    $rel = $f.FullName.Substring($src.FullName.Length + 1)
+    if ($rel -match '^(workspace|\.venv|\.git)[\\/]') { continue }
+    $mine = Join-Path $Root $rel
+    if (-not (Test-Path $mine) -or (Get-FileHash $mine -Algorithm SHA256).Hash -ne (Get-FileHash $f.FullName -Algorithm SHA256).Hash) {
+      $changed++
+    }
+  }
+  if ($changed -eq 0) { Write-Host "Already up to date ($old)." -ForegroundColor Green; exit 0 }
+  Write-Host "$changed program files changed on GitHub."
   foreach ($item in Get-ChildItem $src.FullName -Force) {
     if ($item.Name -in @("workspace", ".venv", ".git")) { continue }
     $dst = Join-Path $Root $item.Name
