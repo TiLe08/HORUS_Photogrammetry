@@ -396,7 +396,7 @@ export async function mount(root, app) {
       p.processing && p.processing.state === 'interrupted' ? el('div.warn', {}, t('processing_interrupted')) : null,
       p.processing && ['interrupted', 'error', 'cancelled'].includes(p.processing.state) ? el('button.btn', { onclick: () => start(true) }, '⟳ ', t('resume')) : null,
       p.processing && p.processing.state === 'done' && (p.processing.recoveries || []).length ? el('div.dim', {}, t('recovered').replace('{n}', p.processing.recoveries.length).replace('{l}', p.processing.level)) : null,
-      p.processing && p.processing.state === 'error' ? el('div.crit', {}, t('processing_failed'), ': ', p.processing.error || '', ' ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); showLog(); } }, t('show_log'))) : null,
+      p.processing && p.processing.state === 'error' ? el('div.crit', {}, t('processing_failed'), ': ', t('err.' + (p.processing.error || ''), p.processing.error || ''), ' ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); showLog(); } }, t('show_log'))) : null,
       el('div.sp'),
       el('button.btn.small', { onclick: useExisting }, t('use_existing')),
       el('button.btn.small', { onclick: noDrone, title: t('no_drone_hint') }, '🛰 ', t('no_drone')));

@@ -45,6 +45,31 @@ def system():
     return {"version": VERSION, "workspace": str(WORKSPACE), **engine.system_info()}
 
 
+@app.get("/api/engine/test")
+def engine_test():
+    return engine.test_engine()
+
+
+@app.post("/api/engine/install")
+def engine_install(body: dict = Body(default={})):
+    """Start the OpenDroneMap installer (tools/install_odm.ps1) in its own window on Windows."""
+    if platform.system() != "Windows":
+        return {"started": False, "detail": "not_windows"}
+    script = ROOT / "tools" / "install_odm.ps1"
+    args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+    if body.get("force"):
+        args.append("-Force")
+    subprocess.Popen(["cmd", "/c", "start", "HORUS - OpenDroneMap", "cmd", "/k"] + args, cwd=str(ROOT))
+    return {"started": True, "log": str(ROOT / "tools" / "install_odm.log")}
+
+
+@app.post("/api/engine/wsl-memory")
+def engine_wsl_memory():
+    if platform.system() != "Windows":
+        raise HTTPException(400, "not_windows")
+    return engine.set_wsl_memory()
+
+
 @app.get("/api/settings")
 def get_settings():
     return load_settings()

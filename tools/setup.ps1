@@ -51,19 +51,9 @@ try {
       Write-Host "Without it you can still plan on satellite images or import existing models." -ForegroundColor Cyan
       $a = Read-Host "Install OpenDroneMap now? [Y/n]"
       if ($a -eq "" -or $a -match "^[yYjJ]") {
-        Step "Looking up the latest OpenDroneMap release"
-        $rel = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/OpenDroneMap/ODM/releases/latest" -Headers @{ "User-Agent" = "HORUS-setup" }
-        $asset = $rel.assets | Where-Object { $_.name -match "(?i)setup.*\.exe$" } | Select-Object -First 1
-        if ($null -eq $asset) {
-          Write-Host "No Windows installer found in release $($rel.tag_name). Download it manually from https://github.com/OpenDroneMap/ODM/releases" -ForegroundColor Red
-        } else {
-          $exe = Join-Path $Bin $asset.name
-          Step "Downloading $($asset.name) ($([math]::Round($asset.size / 1MB)) MB)"
-          Invoke-WebRequest -UseBasicParsing $asset.browser_download_url -OutFile $exe
-          Step "Starting the OpenDroneMap installer - please click through it"
-          Start-Process -FilePath $exe -Wait
-          Remove-Item $exe -ErrorAction SilentlyContinue
-          Write-Host "If OpenDroneMap was installed to another folder, set it in HORUS: Settings -> Photogrammetry." -ForegroundColor Cyan
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "install_odm.ps1")
+        if ($LASTEXITCODE -ne 0) {
+          Write-Host "OpenDroneMap could not be installed now. HORUS still starts; retry later under Settings -> Photogrammetry -> Install / repair." -ForegroundColor Cyan
         }
       }
     }

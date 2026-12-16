@@ -102,6 +102,69 @@ def _ram_gb() -> float | None:
         return None
 
 
+def test_engine() -> dict:
+    """Check that the configured engine really starts (not only that its files exist)."""
+    info = system_info()
+    mode = info.get("engine")
+    if mode == "native":
+        exe = Path(info["odm_native"])
+        rc, out = _run_quiet([str(exe), "--help"], timeout=180)
+        ok = rc == 0 and "project-path" in out
+        ver = (exe.parent / "VERSION").read_text().strip() if (exe.parent / "VERSION").exists() else None
+        return {"ok": ok, "mode": mode, "version": ver, "detail": "" if ok else out[-1500:]}
+    if mode == "docker":
+        image = load_settings()["odm"].get("docker_image") or "opendronemap/odm"
+        rc, out = _run_quiet(["docker", "image", "inspect", image], timeout=30)
+        res = {"ok": True, "mode": mode, "detail": "" if rc == 0 else "image_not_pulled"}
+        if platform.system() == "Windows":
+            res["wsl"] = wsl_memory()
+        return res
+    if mode == "nodeodm":
+        try:
+            r = httpx.get(load_settings()["odm"]["node_url"].rstrip("/") + "/info", timeout=10)
+            return {"ok": r.status_code == 200, "mode": mode, "version": r.json().get("engineVersion")}
+        except Exception as exc:
+            return {"ok": False, "mode": mode, "detail": str(exc)}
+    return {"ok": False, "mode": None, "detail": "odm_not_found"}
+
+
+def wsl_memory() -> dict:
+    """Docker Desktop on Windows runs ODM in a WSL2 VM that by default gets only half of the RAM.
+    Report the current .wslconfig limits."""
+    f = Path.home() / ".wslconfig"
+    txt = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+    get = lambda k: (re.search(rf"^\s*{k}\s*=\s*(\S+)", txt, re.M | re.I) or [None, None])[1]
+    return {"file": str(f), "memory": get("memory"), "swap": get("swap")}
+
+
+def set_wsl_memory() -> dict:
+    """Give the WSL2 VM (Docker) 80 % of the RAM plus swap of the RAM size: large jobs then swap instead of
+    being killed. Takes effect after 'wsl --shutdown' / Docker restart."""
+    ram = (system_info().get("ram_gb") or 16)
+    f = Path.home() / ".wslconfig"
+    lines = f.read_text(encoding="utf-8", errors="replace").splitlines() if f.exists() else []
+    if f.exists():
+        shutil.copy2(f, f.with_suffix(".horus-backup"))
+    want = {"memory": f"{int(ram * 0.8)}GB", "swap": f"{int(ram)}GB"}
+    out, in_wsl2, seen = [], False, set()
+    for l in lines:
+        sec = re.match(r"^\s*\[(.+)\]", l)
+        if sec:
+            if in_wsl2:
+                out += [f"{k}={v}" for k, v in want.items() if k not in seen]
+            in_wsl2 = sec.group(1).strip().lower() == "wsl2"
+        m = re.match(r"^\s*(memory|swap)\s*=", l, re.I)
+        if in_wsl2 and m:
+            k = m.group(1).lower(); seen.add(k); out.append(f"{k}={want[k]}"); continue
+        out.append(l)
+    if in_wsl2:
+        out += [f"{k}={v}" for k, v in want.items() if k not in seen]
+    elif not any(re.match(r"^\s*\[wsl2\]", l, re.I) for l in lines):
+        out += ["[wsl2]"] + [f"{k}={v}" for k, v in want.items()]
+    f.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return wsl_memory()
+
+
 def pick_mode(info: dict, s: dict) -> str | None:
     mode = s.get("mode", "auto")
     if mode != "auto":

@@ -1,9 +1,17 @@
 // Settings dialog: language, company data for reports, photogrammetry engine, weather, system check, updates.
 import { t, addStrings, setLang, lang } from './i18n.js';
 import { el, modal, toast, errToast, field } from './ui.js';
-import { get, put, api } from './api.js';
+import { get, put, post, api } from './api.js';
 
 addStrings({
+  st_test: ['Test engine', 'Rechenkern testen'], st_testing: ['Testing… (up to a minute)', 'Teste… (bis zu einer Minute)'],
+  st_test_ok: ['OpenDroneMap starts correctly.', 'OpenDroneMap startet korrekt.'], st_test_fail: ['The engine does not start:', 'Der Rechenkern startet nicht:'],
+  st_install: ['Install / repair OpenDroneMap', 'OpenDroneMap installieren / reparieren'],
+  st_install_started: ['The installer runs in its own window (download about 2 GB, no clicks needed). Test the engine when it says "ready".', 'Der Installer läuft in einem eigenen Fenster (Download ca. 2 GB, keine Klicks nötig). Danach den Rechenkern testen.'],
+  st_install_manual: ['On this system install OpenDroneMap with Docker: docker pull opendronemap/odm', 'Auf diesem System OpenDroneMap über Docker installieren: docker pull opendronemap/odm'],
+  st_wsl: ['Docker may use {m} of memory (Windows default: half). Big flights then get killed instead of swapping.', 'Docker darf {m} Arbeitsspeicher nutzen (Windows-Standard: die Hälfte). Große Flüge werden dann abgebrochen statt auszulagern.'],
+  st_wsl_fix: ['Give Docker 80 % of the memory plus swap', 'Docker 80 % des Speichers plus Auslagerung geben'],
+  st_wsl_done: ['Saved. Restart Docker Desktop (or run "wsl --shutdown") to apply.', 'Gespeichert. Docker Desktop neu starten (oder "wsl --shutdown"), damit es wirkt.'],
   st_general: ['General', 'Allgemein'], st_engine: ['Photogrammetry', 'Photogrammetrie'], st_weather: ['Weather data', 'Wetterdaten'],
   st_system: ['System', 'System'], st_company: ['Company (for reports)', 'Firma (für Berichte)'], st_author: ['Author', 'Bearbeiter'],
   st_logo: ['Logo', 'Logo'], st_logo_upload: ['Upload logo…', 'Logo hochladen…'],
@@ -58,6 +66,26 @@ export async function openSettings(app) {
         s.odm.mode === 'nodeodm' ? field(t('st_node'), s.odm, 'node_url', { text: true }) : null,
         field(t('st_gpu'), s.odm, 'use_gpu', { check: true }),
         field(t('st_conc'), s.odm, 'max_concurrency', { step: 1, min: 0 }));
+      const res = el('div.col', { style: { fontSize: '12px' } });
+      body.append(el('div.row.wrap', {},
+        el('button.btn.small', { onclick: async () => {
+          await put('/api/settings', { odm: s.odm });
+          res.innerHTML = ''; res.append(el('div.dim', {}, t('st_testing')));
+          try {
+            const r = await get('/api/engine/test');
+            res.innerHTML = '';
+            res.append(r.ok ? el('div.ok', {}, '✔ ', t('st_test_ok'), r.version ? ` (ODM ${r.version}, ${r.mode})` : ` (${r.mode})`)
+              : el('div.crit', {}, t('st_test_fail'), ' ', el('pre', { style: { whiteSpace: 'pre-wrap', maxHeight: '160px', overflow: 'auto' } }, r.detail || '')));
+            if (r.wsl) res.append(el('div.warn', {}, t('st_wsl').replace('{m}', r.wsl.memory || '50 %'), ' ',
+              el('button.btn.small', { onclick: async () => { try { await post('/api/engine/wsl-memory'); toast(t('st_wsl_done'), 'ok', 9000); } catch (e) { errToast(e); } } }, t('st_wsl_fix'))));
+          } catch (e) { res.innerHTML = ''; errToast(e); }
+        } }, '✔ ', t('st_test')),
+        el('button.btn.small', { onclick: async () => {
+          try {
+            const r = await post('/api/engine/install', { force: true });
+            res.innerHTML = ''; res.append(el('div', {}, r.started ? t('st_install_started') : t('st_install_manual')));
+          } catch (e) { errToast(e); }
+        } }, '⬇ ', t('st_install'))), res);
     } else if (tab === 'weather') {
       body.append(el('p.dim', { style: { fontSize: '12px' } }, t('st_weather_note')), field(t('st_om_key'), s, 'open_meteo_key', { text: true }));
     } else {
