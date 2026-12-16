@@ -263,12 +263,14 @@ def list_images(pid: str):
 @app.post("/api/projects/{pid}/images/upload")
 async def upload_images(pid: str, files: list[UploadFile] = File(...)):
     d = _pdir(pid)
-    staging = d / "upload_tmp"
-    staging.mkdir(exist_ok=True)
+    # one staging folder per batch, one subfolder per file: several flights often reuse names like DJI_0001.JPG
+    staging = d / "upload_tmp" / os.urandom(4).hex()
+    staging.mkdir(parents=True, exist_ok=True)
     saved = []
-    for f in files:
+    for k, f in enumerate(files):
         name = Path(f.filename or "image.jpg").name
-        dst = staging / name
+        (staging / str(k)).mkdir()
+        dst = staging / str(k) / name
         with open(dst, "wb") as fh:
             shutil.copyfileobj(f.file, fh, 1 << 20)
         saved.append(dst)
