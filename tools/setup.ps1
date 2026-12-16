@@ -36,7 +36,7 @@ try {
   Step "Installing HORUS components"
   & $uv pip install --python $py -r (Join-Path $Root "requirements.txt")
   if ($LASTEXITCODE -ne 0) { throw "package installation failed" }
-  & $py -c "import fastapi, rasterio, pyproj, shapely, reportlab, fast_simplification; print('components ok')"
+  & $py -c "import fastapi, rasterio, pyproj, shapely, reportlab, fast_simplification, pyfqmr; print('components ok')"
   if ($LASTEXITCODE -ne 0) { throw "component check failed" }
   Set-Content -Path (Join-Path $Root ".venv\horus_ok.txt") -Value (Get-Date -Format s)
 

@@ -47,6 +47,46 @@ class WeatherTest(unittest.TestCase):
         self.assertTrue(900 < sum(w["ghi"]) / 1000 < 1250)
 
 
+class LowMemoryTest(unittest.TestCase):
+    def test_levels_follow_ram(self):
+        from horus import odmplan, engine
+        base = engine.PRESETS["standard"]
+        big = {"ram_gb": 64, "cpus": 16}
+        small = {"ram_gb": 8, "cpus": 4}
+        self.assertEqual(odmplan.choose_level(300, "standard", big), 0)
+        lv = odmplan.choose_level(800, "standard", small)
+        self.assertGreaterEqual(lv, 3)
+        o = odmplan.level_options(lv, base, 800, "standard", small)
+        self.assertIn("split", o)
+        self.assertLess(odmplan.ram_needed_gb(o["split"], "standard", lv), odmplan.usable_gb(small) + 0.01)
+
+    def test_oom_detection_and_resume(self):
+        from horus import odmplan, engine
+        self.assertTrue(odmplan.looks_like_oom(1, ["[ERROR] Child returned 137"]))
+        self.assertTrue(odmplan.looks_like_oom(3221225495, []))
+        self.assertFalse(odmplan.looks_like_oom(1, ["[ERROR] No GPS"]))
+        info = {"ram_gb": 16, "cpus": 8}
+        o, rerun = odmplan.next_level_changes(0, "openmvs", engine.PRESETS["standard"], 200, "standard", info)
+        self.assertIsNone(rerun)                      # plain resume keeps finished stages
+        self.assertEqual(o["pc-quality"], "low")
+        self.assertNotIn("feature-quality", o)        # opensfm already finished: not touched
+
+    def test_pvsol_optimizer_budget(self):
+        from horus import pvsol_opt
+        n = 200
+        xs, ys = np.meshgrid(np.linspace(-60, 60, n), np.linspace(-60, 60, n))
+        V = np.stack([xs.ravel(), ys.ravel(), np.sin(xs.ravel() / 3) * np.cos(ys.ravel() / 4)], 1)
+        idx = np.arange(n * n).reshape(n, n)
+        a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
+        F = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]).astype(np.int32)
+        r = pvsol_opt.optimize(Mesh(V, F), {"max_vertices": 6000, "detail_radius": 5, "context_radius": 30},
+                               [[[-5, -5], [5, -5], [5, 5], [-5, 5]]])
+        self.assertLessEqual(r["stats"]["vertices"], 6000)
+        dens = [r["stats"]["zone_faces"][z] / max(1, r["stats"]["zone_input"][z]) for z in range(3)]
+        self.assertGreater(dens[0], dens[1])          # detail zone keeps relatively more triangles
+        self.assertGreater(dens[1], dens[2])
+
+
 class ApiTest(unittest.TestCase):
     def test_project_lifecycle(self):
         c = TestClient(app)

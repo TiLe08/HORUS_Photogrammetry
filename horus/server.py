@@ -775,6 +775,20 @@ def get_results(pid: str):
     return read_json(_pdir(pid) / "results.json", {}) or {}
 
 
+@app.post("/api/projects/{pid}/export/pvsol-preview")
+def export_pvsol_preview(pid: str, body: dict = Body(default={})):
+    _pdir(pid)
+    return _start(pid, "pvsol_preview", lambda job: export.preview_pvsol(job, pid, body))
+
+
+@app.get("/api/projects/{pid}/export/pvsol-preview.glb")
+def get_pvsol_preview(pid: str):
+    f = _pdir(pid) / "cache" / "pvsol_preview.glb"
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="model/gltf-binary", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/projects/{pid}/export/model")
 def export_model(pid: str, body: dict = Body(...)):
     _pdir(pid)

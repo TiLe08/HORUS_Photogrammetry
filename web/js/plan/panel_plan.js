@@ -548,7 +548,7 @@ function rotAbout(x, deg, c) {
   x.tf.tx = c[0] + dx * cs - dy * sn; x.tf.ty = c[1] + dx * sn + dy * cs; x.tf.rot += deg;
 }
 function blueprintCard(ctx, bp) {
-  const o = { tx: Math.round(bp.tf.tx * 100) / 100, ty: Math.round(bp.tf.ty * 100) / 100, rot: Math.round(bp.tf.rot * 100) / 100, scale: bp.tf.scale * 1000, grid: false,
+  const o = { tx: Math.round(bp.tf.tx * 100) / 100, ty: Math.round(bp.tf.ty * 100) / 100, rot: Math.round(bp.tf.rot * 100) / 100, scale: Math.round(bp.tf.scale * 1e5) / 100, grid: false,
     paper: bp.dpi ? Math.round(bp.tf.scale / (0.0254 / bp.dpi)) : null };
   const upd = (fn, label, live) => ctx.store.commit(P => { const x = P.blueprints.find(q => q.id === bp.id); if (x) fn(x); }, label, live ? { live: true, what: 'live' } : {});
   return el('div.card.col', {},

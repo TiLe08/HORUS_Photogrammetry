@@ -11,7 +11,10 @@ Auf jedem Bildschirm zeigt **F1** eine Einführung. **Strg+Z / Strg+Y** machen �
 * Adresse suchen, **Projektfläche** als Polygon zeichnen (nur sie wird modelliert).
 * Drohnenbilder hineinziehen oder **Ordner importieren** (Kopieren oder nur verknüpfen).
 * *Bilder zur Fläche auswählen* wählt Bilder ohne Bezug zur Fläche ab. Reiter **3D-Vorschau** zeigt die Kameras.
-* Qualität wählen (Vorschau / Standard / Hoch), ggf. *speicherschonend*, **Modellierung starten**.
+* **Bilder prüfen** markiert unscharfe, falsch belichtete, Start/Landung-, doppelte und überflüssige Bilder.
+  Gruppen ankreuzen → *ausschließen*. Es wird nichts automatisch gelöscht.
+* Qualität wählen (Vorschau / Standard / Hoch), Arbeitsspeicher *Automatisch*, **Modellierung starten**.
+  Reicht der Speicher nicht, rechnet HORUS in Teilen bzw. mit leichteren Einstellungen weiter (dauert nur länger).
 * Ohne Drohnenbilder: *Kein Drohnenflug? Auf Satellitenbild planen*.
 
 ## 2. Modell
@@ -35,6 +38,9 @@ Auf jedem Bildschirm zeigt **F1** eine Einführung. **Strg+Z / Strg+Y** machen �
   Innerhalb eines Gebäudes gezeichnet = Aufbau obendrauf. *Dach mit Modulen belegen*.
 * **Ebenen:** Deckkraft, **Plan importieren** (PDF/Bild) → *Mit Passpunkten ausrichten*
   (Punkt im Plan, dann im Orthofoto; mind. 2 Paare; Enter), danach ziehen / Q/E zum Feinjustieren.
+  Ohne Passpunkte: *Ausrichten: Linie entlang des Nordpfeils* (Ende, dann Spitze anklicken) und
+  *Maßstab: Linie mit bekannter Länge* (Bemaßung anklicken, echte Länge in m/cm/mm eingeben),
+  bei PDF-Plänen alternativ *Zeichnungsmaßstab 1:100*.
 * **Tab** wechselt 2D ⇄ 3D.
 
 ## 5. Simulation
@@ -44,6 +50,7 @@ Auf jedem Bildschirm zeigt **F1** eine Einführung. **Strg+Z / Strg+Y** machen �
 
 ## 6. Bericht & Export
 * **PDF-Bericht** auf Deutsch oder Englisch (Firmenlogo unter ⚙ Einstellungen).
-* **3D-Modell** für PV*SOL: Voreinstellung *PV*SOL*, Format OBJ. In PV*SOL unter 3D-Planung
+* **3D-Modell** für PV*SOL: Voreinstellung *PV*SOL*, Format OBJ. Unter *PV*SOL-Optimierung* Größe
+  (100k–480k Punkte) und Detailzonen wählen, mit **Optimierung ansehen** prüfen. In PV*SOL unter 3D-Planung
   importieren (`.obj`, `.mtl` und `.jpg` im selben Ordner lassen).
 * Orthofoto/DSM/DTM als GeoTIFF oder JPEG, Modulbelegung als DXF/GeoJSON/CSV.

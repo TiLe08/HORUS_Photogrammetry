@@ -37,8 +37,23 @@ HORUS uses [OpenDroneMap](https://github.com/OpenDroneMap/ODM) and picks automat
 Settings → Photogrammetry lets you choose explicitly. Without any engine you can still plan on a
 satellite image (step 1 → "No drone flight? Plan on a satellite image") or import an existing ODM result folder.
 
-**Laptop tips:** use "low memory" for large flights; ~1000 images at standard quality need roughly
-16–32 GB RAM and several hours on a laptop CPU. The time estimate in step 1 accounts for your machine.
+**Installing / repairing ODM:** `HORUS.bat` offers it on first start; later use Settings → Photogrammetry →
+*Install / repair OpenDroneMap* (or run `tools\install_odm.ps1`). It installs silently for the current
+user to `%LOCALAPPDATA%\Programs\ODM`, checks that ODM really starts and adds the VC++ runtime if missing.
+*Test engine* checks an existing installation.
+
+**Big flights on small laptops:** with *Memory handling: Automatic* HORUS compares the flight with the
+computer's RAM (ODM needs ~16 GB for 250 images, ~32 GB for 500 at full quality) and picks a memory level:
+fewer parallel processes, a lighter point cloud, and for large flights *split-merge*: the flight is
+reconstructed in overlapping parts one after another and HORUS joins the part meshes. If ODM still runs
+out of memory, HORUS detects the crash and resumes from the failed stage with the next lighter level,
+keeping all finished work; it gets slower, it does not fail. Interrupted runs can be resumed.
+With Docker on Windows, *Test engine* also offers to give Docker 80 % of the RAM plus swap (Docker's
+default is half).
+
+**Image check (step 1):** flags blurry, over/underexposed, horizon/sky, takeoff/landing, other-camera,
+isolated, hovering duplicates and redundant (too much overlap) images, and images that do not see the
+project area. Nothing is removed automatically; tick the groups to exclude.
 
 ## Workflow (six steps)
 
@@ -61,6 +76,13 @@ satellite image (step 1 → "No drone flight? Plan on a satellite image") or imp
    folder); orthophoto / DSM / DTM as GeoTIFF or JPEG + world file; module layout as DXF, GeoJSON, CSV.
 
 Press **F1** on any screen for a guided tour of that screen.
+
+## PV*SOL model optimisation
+
+In step 6 the *PV*SOL* preset simplifies the model in zones: full detail within a few metres of the
+modules, PV surfaces and planned buildings, a coarser shading zone around them, and a very coarse shell
+(or nothing) beyond. Size (100k–480k points), zone radii and the detail share are adjustable;
+*Preview optimisation* shows the result with its triangles and point count before exporting.
 
 ## Keyboard
 

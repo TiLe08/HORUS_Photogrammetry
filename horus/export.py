@@ -11,6 +11,7 @@ from .jobs import Job
 from .mesh import Mesh, write_obj, to_glb
 from .meshops import History, op_crop
 from .texture import MeshSource, RasterSource, FlatSource, bake
+from . import pvsol_opt
 
 PVSOL_MAX_VERTICES = 180_000   # PV*SOL: hard limit 500k, recommended 200k
 
@@ -80,17 +81,15 @@ def export_model(job: Job, pid: str, opts: dict) -> dict:
             blueprints[bp["id"]] = {"file": f, "affine": bp["affine"]}
     extra, cache = _extra_parts(opts.get("extra"), rasters, frame, blueprints)
     job.update(progress=8, stage="simplify")
+    opt_stats = None
     if preset == "pvsol" and model is not None:
-        maxv = int(opts.get("max_vertices", PVSOL_MAX_VERTICES))
         extra_v = sum(len(m.V) for m, _, _ in extra)
-        target_faces = max(5000, int((maxv - extra_v) * 1.9))
-        if len(model.V) > maxv - extra_v:
-            import fast_simplification
-            V2, F2 = fast_simplification.simplify(model.V.astype(np.float32), model.F.astype(np.int32),
-                                                  target_count=target_faces, agg=7.0)
-            simple = Mesh(V2.astype(np.float64), F2.astype(np.int32))
-        else:
-            simple = Mesh(model.V, model.F)
+        oo = dict(opts.get("optimize") or {})
+        if opts.get("max_vertices"):
+            oo.setdefault("max_vertices", opts["max_vertices"])
+        res = pvsol_opt.optimize(model, oo, _focus(opts, p, frame), extra_v,
+                                 progress=lambda pr, st: job.update(progress=8 + pr * 0.12, stage=st))
+        simple, opt_stats = res["mesh"], res["stats"]
     else:
         simple = model
     # combine geometry
@@ -180,11 +179,63 @@ def export_model(job: Job, pid: str, opts: dict) -> dict:
     elif fmt == "stl":
         _write_stl(out_mesh, folder / f"{name}.stl")
     stats = {"vertices": int(len(out_mesh.V)), "faces": int(len(out_mesh.F))}
+    if opt_stats:
+        stats["optimize"] = opt_stats
+        stats["rating"] = pvsol_opt.rating(stats["vertices"])
     zpath = out_dir / f"{name}.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for f in folder.iterdir():
             z.write(f, f.name)
     return {"file": zpath.name, "folder": folder.name, **stats}
+
+
+def _focus(opts: dict, p: dict, frame: Frame) -> list:
+    """Detail polygons from the planner; the project area is added on request or when nothing is planned."""
+    focus = list(opts.get("focus") or [])
+    if (opts.get("focus_area") or not focus) and p.get("aoi"):
+        focus.append([frame.wgs_to_local(a[0], a[1]) for a in p["aoi"]])
+    return focus
+
+
+def preview_pvsol(job: Job, pid: str, opts: dict) -> dict:
+    """Optimise like the PV*SOL export, without texture, and write a GLB coloured by zone for checking."""
+    d = projects.project_dir(pid)
+    p = projects.load(pid)
+    if not (d / "model" / "versions.json").exists():
+        raise RuntimeError("no_model")
+    frame = Frame.from_dict(p["frame"])
+    job.update(progress=2, stage="load")
+    model = History(d / "model").load_current()
+    if opts.get("crop", True) and p.get("aoi"):
+        model = op_crop(model, [frame.wgs_to_local(a[0], a[1]) for a in p["aoi"]], float(opts.get("crop_buffer", 5)))
+    extra = []
+    for part in opts.get("extra") or []:
+        pos = np.asarray(part.get("positions", []), float).reshape(-1, 3)
+        if len(pos) >= 3:
+            extra.append(Mesh(pos, np.arange(len(pos) - len(pos) % 3, dtype=np.int32).reshape(-1, 3)))
+    extra_v = sum(len(m.V) for m in extra)
+    oo = dict(opts.get("optimize") or {})
+    res = pvsol_opt.optimize(model, oo, _focus(opts, p, frame), extra_v,
+                             progress=lambda pr, st: job.update(progress=5 + pr * 0.85, stage=st))
+    m, zone = res["mesh"], res["zone"]
+    parts = []
+    names = ["detail", "context", "far"]
+    for z in range(3):
+        sel = zone == z
+        if sel.any():
+            parts.append({"mesh": m.submesh(sel), "color": pvsol_opt.ZONE_COLORS[z], "name": names[z]})
+    if extra:
+        Vs = np.concatenate([e.V for e in extra])
+        Fs = np.concatenate([e.F + o for e, o in zip(extra, np.cumsum([0] + [len(e.V) for e in extra[:-1]]))])
+        parts.append({"mesh": Mesh(Vs, Fs.astype(np.int32)), "color": [0.95, 0.65, 0.2], "name": "planner"})
+    job.update(progress=95, stage="write")
+    out = d / "cache" / "pvsol_preview.glb"
+    out.parent.mkdir(exist_ok=True)
+    out.write_bytes(to_glb(parts, y_up=True))
+    total = res["stats"]["vertices"] + extra_v
+    tex = int(opts.get("texture_size", 4096))
+    return {**res["stats"], "extra_vertices": extra_v, "total_vertices": total, "rating": pvsol_opt.rating(total),
+            "est_mb": round(total * 75 / 1e6 + (tex * tex * 3 * 0.12) / 1e6, 1), "glb": "pvsol_preview.glb"}
 
 
 def _write_ply(m: Mesh, path: Path):
