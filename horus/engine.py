@@ -5,6 +5,7 @@ from __future__ import annotations
 import json, os, platform, re, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 import httpx
+from . import ROOT
 from .config import load_settings, CACHE
 from .jobs import Job, Cancelled
 from . import odmplan
@@ -35,14 +36,24 @@ COMMON = {"use-3dmesh": True, "dsm": True, "dtm": True, "cog": True, "pc-classif
 
 
 def _which_odm_native(path: str) -> Path | None:
-    if not path:
-        cands = [Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ODM",
-                 Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ODM", Path.home() / "ODM", Path("C:/ODM")]
-    else:
-        cands = [Path(path)]
+    """Find ODM's run.bat/run.sh: the folder set in Settings, then the folder Install_ODM.bat registered
+    (tools/bin/odm_ok.txt), then the usual install folders. A stale setting never hides a working install."""
+    cands = []
+    if path:
+        p = Path(path)
+        cands.append(p.parent if p.suffix.lower() in (".bat", ".sh") else p)
+    reg = ROOT / "tools" / "bin" / "odm_ok.txt"
+    try:
+        line = reg.read_text(encoding="utf-8-sig").strip().splitlines()[0].strip()
+        if line:
+            cands.append(Path(line))
+    except (OSError, IndexError):
+        pass
+    cands += [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ODM", Path("C:/ODM"),
+              Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ODM", Path.home() / "ODM"]
     for c in cands:
         for name in ("run.bat", "run.sh"):
-            if (c / name).exists():
+            if str(c) and (c / name).exists():
                 return c / name
     return None
 
@@ -108,8 +119,8 @@ def test_engine() -> dict:
     mode = info.get("engine")
     if mode == "native":
         exe = Path(info["odm_native"])
-        rc, out = _run_quiet([str(exe), "--help"], timeout=180)
-        ok = rc == 0 and "project-path" in out
+        rc, out = _run_quiet([str(exe), "--help"], timeout=300)
+        ok = "project-path" in out          # exit codes of .bat files are unreliable; the help text is not
         ver = (exe.parent / "VERSION").read_text().strip() if (exe.parent / "VERSION").exists() else None
         return {"ok": ok, "mode": mode, "version": ver, "detail": "" if ok else out[-1500:]}
     if mode == "docker":

@@ -37,10 +37,16 @@ HORUS uses [OpenDroneMap](https://github.com/OpenDroneMap/ODM) and picks automat
 Settings → Photogrammetry lets you choose explicitly. Without any engine you can still plan on a
 satellite image (step 1 → "No drone flight? Plan on a satellite image") or import an existing ODM result folder.
 
-**Installing / repairing ODM:** `HORUS.bat` offers it on first start; later use Settings → Photogrammetry →
-*Install / repair OpenDroneMap* (or run `tools\install_odm.ps1`). It installs silently for the current
-user to `%LOCALAPPDATA%\Programs\ODM`, checks that ODM really starts and adds the VC++ runtime if missing.
-*Test engine* checks an existing installation.
+**Installing / repairing ODM:** double-click **`Install_ODM.bat`** in the HORUS folder (option 1 checks,
+repairs or installs; 2 reinstalls; 3 installs for all users in `C:\ODM` with admin rights). It downloads the
+official Windows installer, installs it silently for the current user to `%LOCALAPPDATA%\Programs\ODM`
+(falls back to `C:\ODM` with admin rights, then to the normal installer window), installs the Microsoft
+Visual C++ runtime if it is missing or too old, re-runs ODM's post-install step that points its Python at
+the install folder, and then really tests it: ODM's Python and libraries, a native ODM program and
+`run.bat --help`. The working folder is registered with HORUS (`tools\bin\odm_ok.txt` and Settings), so
+HORUS finds it even in a non-standard place. Offline or behind a strict proxy: download `ODM_Setup_x.y.z.exe`
+from the ODM releases page and drag it onto `Install_ODM.bat`. Log: `tools\install_odm.log`.
+Settings → Photogrammetry → *Install / repair* runs the same script, *Test engine* checks the installation.
 
 **Big flights on small laptops:** with *Memory handling: Automatic* HORUS compares the flight with the
 computer's RAM (ODM needs ~16 GB for 250 images, ~32 GB for 500 at full quality) and picks a memory level:

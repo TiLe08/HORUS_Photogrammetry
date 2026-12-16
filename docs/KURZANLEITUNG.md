@@ -1,6 +1,7 @@
 # HORUS – Kurzanleitung (10 Minuten)
 
 **Start:** `HORUS.bat` doppelklicken (beim ersten Mal wird alles installiert). HORUS öffnet sich im Browser.
+**3D-Engine (OpenDroneMap):** `Install_ODM.bat` doppelklicken. Es prüft, repariert oder installiert ODM, testet es und meldet es bei HORUS an. Bei Problemen `tools\install_odm.log` schicken.
 **Update:** `Update.bat` doppelklicken. Es lädt nur das Programm von GitHub; der Ordner `workspace`
 mit allen Projekten wird nie hochgeladen oder verändert.
 

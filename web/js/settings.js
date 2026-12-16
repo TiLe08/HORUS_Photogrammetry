@@ -82,7 +82,7 @@ export async function openSettings(app) {
         } }, '✔ ', t('st_test')),
         el('button.btn.small', { onclick: async () => {
           try {
-            const r = await post('/api/engine/install', { force: true });
+            const r = await post('/api/engine/install', {});
             res.innerHTML = ''; res.append(el('div', {}, r.started ? t('st_install_started') : t('st_install_manual')));
           } catch (e) { errToast(e); }
         } }, '⬇ ', t('st_install'))), res);

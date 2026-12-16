@@ -130,6 +130,26 @@ class FlatRoofTest(unittest.TestCase):
         self.assertFalse(pvsol_opt.verify_scale(V, V[::7] + [0.3, 0, 0])["ok"])
 
 
+class OdmLocateTest(unittest.TestCase):
+    def test_registered_install_beats_stale_setting(self):
+        from horus import engine
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            odm = d / "My ODM (copy)"; odm.mkdir()
+            (odm / "run.bat").write_text("@echo off")
+            (d / "tools" / "bin").mkdir(parents=True)
+            (d / "tools" / "bin" / "odm_ok.txt").write_text("\ufeff" + str(odm) + "\r\n", encoding="utf-8")
+            old = engine.ROOT
+            engine.ROOT = d
+            try:
+                # a wrong folder in the settings must not hide the registered one
+                self.assertEqual(engine._which_odm_native(str(d / "gone")), odm / "run.bat")
+                # the setting may also name run.bat itself
+                self.assertEqual(engine._which_odm_native(str(odm / "run.bat")), odm / "run.bat")
+            finally:
+                engine.ROOT = old
+
+
 class ApiTest(unittest.TestCase):
     def test_project_lifecycle(self):
         c = TestClient(app)
