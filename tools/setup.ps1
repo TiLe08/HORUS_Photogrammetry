@@ -7,8 +7,7 @@ $Bin = Join-Path $PSScriptRoot "bin"
 $Log = Join-Path $PSScriptRoot "setup.log"
 Start-Transcript -Path $Log -Force | Out-Null
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-# corporate networks: use the Windows certificate store and the system proxy
-$env:UV_NATIVE_TLS = "1"
+# corporate networks: use the system proxy (uv's certificate setting follows below, once uv exists)
 [System.Net.WebRequest]::DefaultWebProxy.Credentials = [System.Net.CredentialCache]::DefaultNetworkCredentials
 
 function Step($msg) { Write-Host ""; Write-Host "==> $msg" -ForegroundColor Yellow }
@@ -26,6 +25,11 @@ try {
     $found = Get-ChildItem $Bin -Recurse -Filter uv.exe | Select-Object -First 1
     if ($found.FullName -ne $uv) { Move-Item $found.FullName $uv -Force }
   }
+  # corporate networks: let uv use the Windows certificate store. Newer uv calls this UV_SYSTEM_CERTS and warns
+  # about the old UV_NATIVE_TLS name; an older uv.exe kept in tools\bin only knows the old name.
+  try { $uvHelp = (& $uv pip install --help | Out-String) } catch { $uvHelp = "" }
+  if ($uvHelp -match "UV_SYSTEM_CERTS") { $env:UV_SYSTEM_CERTS = "1"; Remove-Item Env:UV_NATIVE_TLS -ErrorAction SilentlyContinue }
+  else { $env:UV_NATIVE_TLS = "1" }
   # 2. Python 3.12 environment + packages
   $py = Join-Path $Root ".venv\Scripts\python.exe"
   if (-not (Test-Path $py)) {
