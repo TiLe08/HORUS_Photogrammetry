@@ -25,6 +25,7 @@ class Job:
         self.started = time.time()
         self.finished = None
         self.cancel_requested = False
+        self.activity = None           # live detail of long steps (files done/total, CPU use, stall warning)
         self.on_cancel: Callable[[], None] | None = None
 
     def update(self, progress: float | None = None, message: str | None = None, stage: str | None = None):
@@ -48,7 +49,7 @@ class Job:
             eta = el * (100 - self.progress) / self.progress
         return {"id": self.id, "project": self.project, "kind": self.kind, "state": self.state,
                 "progress": round(self.progress, 1), "message": self.message, "stage": self.stage,
-                "error": self.error, "result": self.result, "elapsed": round(el), "eta": round(eta) if eta else None,
+                "error": self.error, "result": self.result, "activity": self.activity, "elapsed": round(el), "eta": round(eta) if eta else None,
                 "log": self.log_tail[-25:]}
 
 

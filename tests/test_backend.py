@@ -150,6 +150,43 @@ class OdmLocateTest(unittest.TestCase):
                 engine.ROOT = old
 
 
+class StageWatchTest(unittest.TestCase):
+    def test_depthmaps_and_stall(self):
+        import subprocess, time as _t
+        from horus import engine
+        from horus.jobs import Job
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "p"
+            und = root / "opensfm" / "undistorted"
+            (und / "images").mkdir(parents=True)
+            for i in range(10):
+                (und / "images" / f"{i}.tif").write_bytes(b"x")
+            dm = und / "openmvs" / "depthmaps"; dm.mkdir(parents=True)
+            for i in range(4):
+                (dm / f"depth{i:04d}.dmap").write_bytes(b"x")
+            fp = engine.stage_files_progress(root, "openmvs", 12)
+            self.assertEqual((fp["what"], fp["done"], fp["total"]), ("depthmaps", 4, 10))
+            job = Job("p", "photogrammetry")
+            state = {"stage": "openmvs", "range": (25, 50)}
+            proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            try:
+                w = engine._Watcher(job, root, state, proc, 12)
+                w.tick()
+                self.assertAlmostEqual(job.progress, 25 + 25 * 0.6 * 0.4, places=3)
+                self.assertFalse(job.activity["stalled"])
+                # nothing written for a long time and an idle process -> stalled
+                w.last_change = _t.time() - 60 * (engine.STALL_MIN + 1)
+                w.tick()
+                self.assertTrue(job.activity["stalled"])
+                # a new depth map clears it again
+                _t.sleep(0.05); (dm / "depth0005.dmap").write_bytes(b"x")
+                w.tick()
+                self.assertFalse(job.activity["stalled"])
+                self.assertEqual(job.activity["done"], 5)
+            finally:
+                proc.kill()
+
+
 class ApiTest(unittest.TestCase):
     def test_project_lifecycle(self):
         c = TestClient(app)

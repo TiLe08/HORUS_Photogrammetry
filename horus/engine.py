@@ -299,6 +299,137 @@ def failed_stage(state: dict) -> str | None:
     return state.get("outer") or state.get("stage")
 
 
+# ---- live progress inside long stages -------------------------------------------------------------------------
+# ODM runs OpenMVS with "-v 0", so the dense point cloud stage prints nothing for hours and Python block-buffers
+# what little there is. The watcher therefore counts the files ODM writes (features, matches, undistorted images,
+# depth maps) and samples the CPU use of the ODM process tree. If nothing changes and the CPU is idle for a long
+# time, the run is reported as stalled (it is not killed: the user decides).
+STALL_MIN = 25
+
+
+def _count(d: Path, pattern: str) -> int:
+    try:
+        return sum(1 for _ in d.glob(pattern))
+    except OSError:
+        return 0
+
+
+def _newest_mtime(d: Path) -> float:
+    best = 0.0
+    try:
+        for root, _dirs, files in os.walk(d):
+            for f in files:
+                try:
+                    best = max(best, os.stat(os.path.join(root, f)).st_mtime)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return best
+
+
+def stage_files_progress(root: Path, stage: str, n_images: int) -> dict | None:
+    """Progress of a running ODM stage from the files it has written so far: {what, done, total, frac}."""
+    osfm = root / "opensfm"
+    if stage == "opensfm":
+        n = max(1, n_images)
+        und = _count(osfm / "undistorted" / "images", "*")
+        if und:
+            return {"what": "undistort", "done": und, "total": n, "frac": 0.8 + 0.2 * min(1, und / n)}
+        if (osfm / "reconstruction.json").exists():
+            return {"what": "reconstruct", "done": 1, "total": 1, "frac": 0.75}
+        mt = _count(osfm / "matches", "*_matches.pkl.gz")
+        if mt:
+            return {"what": "matches", "done": mt, "total": n, "frac": 0.35 + 0.35 * min(1, mt / n)}
+        ft = _count(osfm / "features", "*.features.npz")
+        if ft:
+            return {"what": "features", "done": ft, "total": n, "frac": 0.35 * min(1, ft / n)}
+        return None
+    if stage == "openmvs":
+        mvs = osfm / "undistorted" / "openmvs"
+        n = _count(osfm / "undistorted" / "images", "*") or max(1, n_images)
+        if (mvs / "scene_dense.ply").exists() or _count(mvs, "scene_dense*.ply"):
+            return {"what": "fusion", "done": 1, "total": 1, "frac": 0.95}
+        dm = mvs / "depthmaps"
+        ids = {f.name.split(".")[0] for f in dm.glob("depth*.dmap")} if dm.exists() else set()
+        geo = _count(dm, "*.geo.dmap") if dm.exists() else 0
+        if geo:
+            return {"what": "depthmaps_geo", "done": geo, "total": n, "frac": 0.6 + 0.3 * min(1, geo / n)}
+        if ids:
+            return {"what": "depthmaps", "done": len(ids), "total": n, "frac": 0.6 * min(1, len(ids) / n)}
+        return None
+    return None
+
+
+class _Watcher:
+    def __init__(self, job: Job, root: Path, state: dict, proc, n_images: int, every: float = 15.0):
+        import threading
+        self.job, self.root, self.state, self.proc, self.n = job, root, state, proc, n_images
+        self.every, self.stop = every, threading.Event()
+        self.last_change, self.last_mtime, self.cpu_prev = time.time(), 0.0, None
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(timeout=5)
+        self.job.activity = None
+
+    def _cpu(self) -> float | None:
+        """CPU use of the ODM process tree in % of one core since the last call."""
+        try:
+            import psutil
+            p = psutil.Process(self.proc.pid)
+            procs = [p] + p.children(recursive=True)
+            tot = 0.0
+            for q in procs:
+                try:
+                    c = q.cpu_times(); tot += c.user + c.system
+                except psutil.Error:
+                    pass
+        except Exception:
+            return None
+        now = time.time()
+        prev, self.cpu_prev = self.cpu_prev, (now, tot)
+        if not prev or now <= prev[0]:
+            return None
+        return max(0.0, 100.0 * (tot - prev[1]) / (now - prev[0]))
+
+    def tick(self) -> None:
+        st = self.state.get("stage")
+        root = self.root
+        if self.state.get("inner"):
+            root = self.root / "submodels" / ("submodel_%04d" % self.state.get("sm_idx", 0))
+        mt = _newest_mtime(root / "opensfm") if st in ("opensfm", "openmvs") else _newest_mtime(root)
+        now = time.time()
+        if mt > self.last_mtime:                       # ODM wrote something since the last look
+            if self.last_mtime:
+                self.last_change = now
+            self.last_mtime = mt
+        self.last_change = max(self.last_change, self.state.get("last_line", 0))
+        cpu = self._cpu()
+        act = {"idle_min": round((now - self.last_change) / 60, 1), "cpu": None if cpu is None else round(cpu)}
+        fp = stage_files_progress(root, st, self.n) if st else None
+        if fp:
+            act.update(what=fp["what"], done=fp["done"], total=fp["total"])
+            a, b = self.state.get("range", STAGE_RANGE.get(st, (0, 0)))
+            self.job.update(progress=max(self.job.progress, a + (b - a) * fp["frac"]))
+        act["stalled"] = act["idle_min"] >= STALL_MIN and (cpu is not None and cpu < 3)
+        self.job.activity = act
+
+    def _loop(self):
+        while not self.stop.wait(self.every):
+            try:
+                self.tick()
+            except Cancelled:
+                return
+            except Exception:
+                pass
+
+
 def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: Path) -> None:
     """Run ODM on work/name (which contains images/). Raises on failure."""
     s = load_settings()["odm"]
@@ -316,7 +447,7 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
         has_gpu = info_gpu and _run_quiet(["nvidia-smi"])[0] == 0
         cname = f"horus-{job.id}"
         mapped = [a.replace(str(work), "/datasets") for a in args]
-        cmd = ["docker", "run", "--rm", "--name", cname, "-v", f"{work}:/datasets"]
+        cmd = ["docker", "run", "--rm", "--name", cname, "-e", "PYTHONUNBUFFERED=1", "-v", f"{work}:/datasets"]
         if has_gpu:
             cmd += ["--gpus", "all"]
             image = image.split(":")[0] + ":gpu"
@@ -332,35 +463,51 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     if mode == "native" and platform.system() != "Windows" and shutil.which("nice"):
         cmd = ["nice", "-n", "10"] + cmd
+    env = dict(os.environ, PYTHONUNBUFFERED="1", ODM_NONINTERACTIVE="1")   # ODM's log lines arrive at once
+    n_images = _count(work / name / "images", "*")
     with open(logf, "a", encoding="utf-8", errors="replace") as lf:
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="replace", bufsize=1, creationflags=flags)
+                                encoding="utf-8", errors="replace", bufsize=1, creationflags=flags,
+                                stdin=subprocess.DEVNULL, env=env)
         prev_cancel = job.on_cancel
         def kill():
             if prev_cancel:
                 prev_cancel()
             try:
+                if platform.system() == "Windows":   # run.bat -> python -> OpenMVS: kill the whole tree
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=30)
                 proc.kill()
-            except OSError:
+            except (OSError, subprocess.SubprocessError):
                 pass
         job.on_cancel = kill
-        for line in proc.stdout:
-            line = re.sub(r"\x1b\[[0-9;]*m", "", line)
-            lf.write(line)
-            job.log(line)
-            tail.append(line.strip())
-            if len(tail) > 40:
-                del tail[0]
-            try:
-                _progress_from_line(line, job, state)
-            except Cancelled:
-                kill()
-                raise
+        watcher = _Watcher(job, work / name, state, proc, n_images)
+        watcher.__enter__()
+        try:
+            _pump(proc, lf, job, state, tail, kill)
+        finally:
+            watcher.__exit__()
         rc = proc.wait()
     if job.cancel_requested:
         raise Cancelled()
     if rc != 0:
         raise OdmError(rc, failed_stage(state), odmplan.looks_like_oom(rc, tail), tail)
+
+
+def _pump(proc, lf, job: Job, state: dict, tail: list, kill) -> None:
+    for line in proc.stdout:
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        lf.write(line)
+        job.log(line)
+        tail.append(line.strip())
+        if len(tail) > 40:
+            del tail[0]
+        state["last_line"] = time.time()
+        try:
+            _progress_from_line(line, job, state)
+        except Cancelled:
+            kill()
+            raise
 
 
 def _run_nodeodm(job: Job, work: Path, name: str, args: list[str], logf: Path) -> None:
