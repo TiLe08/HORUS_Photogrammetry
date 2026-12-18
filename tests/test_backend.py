@@ -164,6 +164,9 @@ class StageWatchTest(unittest.TestCase):
             dm = und / "openmvs" / "depthmaps"; dm.mkdir(parents=True)
             for i in range(4):
                 (dm / f"depth{i:04d}.dmap").write_bytes(b"x")
+            import json as _j
+            (root / "opensfm" / "reconstruction.json").write_text(_j.dumps([{"shots": {str(i): {} for i in range(11)}}, {"shots": {"a": {}}}]))
+            self.assertEqual(engine.aligned_cameras(root), 11)
             fp = engine.stage_files_progress(root, "openmvs", 12)
             self.assertEqual((fp["what"], fp["done"], fp["total"]), ("depthmaps", 4, 10))
             job = Job("p", "photogrammetry")

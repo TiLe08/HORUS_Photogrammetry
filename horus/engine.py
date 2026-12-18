@@ -361,6 +361,15 @@ def stage_files_progress(root: Path, stage: str, n_images: int) -> dict | None:
     return None
 
 
+def aligned_cameras(root: Path) -> int:
+    """How many images OpenSfM placed in its largest reconstruction (0 if unknown)."""
+    try:
+        rec = json.loads((root / "opensfm" / "reconstruction.json").read_text(encoding="utf-8"))
+        return max((len(r.get("shots", {})) for r in rec), default=0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+
+
 class _Watcher:
     def __init__(self, job: Job, root: Path, state: dict, proc, n_images: int, every: float = 15.0):
         import threading
@@ -368,6 +377,7 @@ class _Watcher:
         self.every, self.stop = every, threading.Event()
         self.last_change, self.last_mtime, self.cpu_prev = time.time(), 0.0, None
         self.last_tick, self.asleep_s = time.time(), 0.0
+        self.aligned = None
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     def __enter__(self):
@@ -426,6 +436,10 @@ class _Watcher:
             act.update(what=fp["what"], done=fp["done"], total=fp["total"])
             a, b = self.state.get("range", STAGE_RANGE.get(st, (0, 0)))
             self.job.update(progress=max(self.job.progress, a + (b - a) * fp["frac"]))
+        if self.aligned is None and st not in (None, "dataset", "split", "merge", "opensfm"):
+            self.aligned = aligned_cameras(root)
+        if self.aligned:
+            act["aligned"], act["images"] = self.aligned, self.n
         act["stalled"] = act["idle_min"] >= STALL_MIN and (cpu is not None and cpu < 3)
         self.job.activity = act
 

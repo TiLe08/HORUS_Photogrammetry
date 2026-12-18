@@ -59,7 +59,7 @@ addStrings({
   'act.depthmaps': ['Depth maps', 'Tiefenkarten'], 'act.depthmaps_geo': ['Depth maps, refinement pass', 'Tiefenkarten, Verfeinerung'],
   'act.fusion': ['Fusing depth maps into the point cloud', 'Tiefenkarten zur Punktwolke verschmelzen'],
   act_cpu: ['CPU', 'CPU'], act_idle: ['last activity {m} min ago', 'letzte Aktivität vor {m} min'],
-  act_working: ['working', 'arbeitet'],
+  act_working: ['working', 'arbeitet'], act_aligned: ['{a} of {n} cameras aligned', '{a} von {n} Kameras ausgerichtet'],
   act_asleep: ['computer was asleep for {t} (ODM paused)', 'Computer hat {t} geschlafen (ODM pausiert)'],
   awake_hint: ['HORUS keeps Windows awake while modelling. On a laptop keep it plugged in and the lid open (or set "closing the lid: do nothing").',
     'HORUS hält Windows während der Modellierung wach. Laptop am Netzteil lassen und Deckel offen (oder „Zuklappen: Nichts unternehmen“ einstellen).'],
@@ -450,7 +450,7 @@ export async function mount(root, app) {
       act.className = a && a.stalled ? 'warn' : 'dim';
       if (!a) act.textContent = '';
       else if (a.stalled) act.textContent = '⚠ ' + t('act_stalled').replace('{m}', Math.round(a.idle_min));
-      else act.textContent = [a.what ? `${t('act.' + a.what, a.what)}${a.total > 1 ? ` ${a.done} / ${a.total}` : ''}` : '',
+      else act.textContent = [a.aligned ? t('act_aligned').replace('{a}', a.aligned).replace('{n}', a.images) : '', a.what ? `${t('act.' + a.what, a.what)}${a.total > 1 ? ` ${a.done} / ${a.total}` : ''}` : '',
         a.cpu != null ? `${t('act_cpu')} ${a.cpu} %` : '',
         a.idle_min >= 2 ? t('act_idle').replace('{m}', Math.round(a.idle_min)) : t('act_working'),
         a.asleep_min >= 5 ? t('act_asleep').replace('{t}', fmtTime(a.asleep_min * 60)) : ''].filter(Boolean).join(' · ');
