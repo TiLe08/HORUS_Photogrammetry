@@ -430,6 +430,38 @@ class _Watcher:
                 pass
 
 
+def kill_leftover_odm(work: Path) -> int:
+    """Stop every process that works on this project's ODM folder (also ones left over from an earlier HORUS
+    session or a cancel that only reached run.bat). Returns how many were stopped."""
+    try:
+        import psutil
+    except ImportError:
+        return 0
+    key = str(work).lower()
+    me = os.getpid()
+    hits = []
+    for q in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            if q.info["pid"] == me:
+                continue
+            cl = " ".join(q.info["cmdline"] or []).lower()
+            if key in cl or key.replace("\\", "/") in cl:
+                hits.append(q)
+        except (psutil.Error, OSError):
+            pass
+    for q in hits:
+        try:
+            for c in q.children(recursive=True):
+                try:
+                    c.kill()
+                except psutil.Error:
+                    pass
+            q.kill()
+        except psutil.Error:
+            pass
+    return len(hits)
+
+
 def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: Path) -> None:
     """Run ODM on work/name (which contains images/). Raises on failure."""
     s = load_settings()["odm"]
@@ -461,6 +493,10 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
     tail: list[str] = []
     # below-normal priority: the laptop stays usable while ODM works (it only gets slower, never stuck)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    if mode == "native":
+        n = kill_leftover_odm(work)        # never two ODM runs on the same project folder
+        if n:
+            job.log(f"Stopped {n} leftover ODM process(es) of this project.")
     if mode == "native" and platform.system() != "Windows" and shutil.which("nice"):
         cmd = ["nice", "-n", "10"] + cmd
     env = dict(os.environ, PYTHONUNBUFFERED="1", ODM_NONINTERACTIVE="1")   # ODM's log lines arrive at once
@@ -480,6 +516,8 @@ def run_odm(job: Job, work: Path, name: str, args: list[str], mode: str, logf: P
                 proc.kill()
             except (OSError, subprocess.SubprocessError):
                 pass
+            if mode == "native":
+                kill_leftover_odm(work)
         job.on_cancel = kill
         watcher = _Watcher(job, work / name, state, proc, n_images)
         watcher.__enter__()

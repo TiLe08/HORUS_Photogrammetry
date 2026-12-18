@@ -68,6 +68,10 @@ addStrings({
   warn_ram: ['Very little memory for this flight. It will work in small parts but slowly; closing other programs helps.', 'Sehr wenig Arbeitsspeicher für diesen Flug. Es geht in kleinen Teilen, aber langsam; andere Programme schließen hilft.'],
   warn_disk: ['Not enough free disk space.', 'Nicht genug freier Speicherplatz.'],
   engine: ['Engine', 'Rechenkern'], gpu: ['GPU', 'GPU'], none: ['none', 'keine'],
+  stop_title: ['Stop modelling?', 'Modellierung stoppen?'],
+  stop_text: ['ODM is stopped. Finished steps are kept: "Resume where it stopped" continues from there.', 'ODM wird beendet. Fertige Schritte bleiben erhalten: „An der Abbruchstelle fortsetzen“ macht dort weiter.'],
+  stop_yes: ['Stop modelling', 'Modellierung stoppen'], stop_no: ['Keep running', 'Weiterrechnen'],
+  stopping: ['Stopping ODM…', 'ODM wird beendet…'],
   start_processing: ['Start modelling', 'Modellierung starten'], cancel_processing: ['Cancel', 'Abbrechen'],
   restart_confirm: ['A model already exists. Recompute it? The current model and its edits are replaced.', 'Es gibt schon ein Modell. Neu berechnen? Das aktuelle Modell und seine Bearbeitungen werden ersetzt.'],
   stage: ['Stage', 'Phase'], elapsed: ['Elapsed', 'Verstrichen'], remaining: ['Remaining', 'Verbleibend'], show_log: ['Show log', 'Protokoll zeigen'],
@@ -430,7 +434,7 @@ export async function mount(root, app) {
     const act = el('div.dim', { style: { fontSize: '12px' } });
     const log = el('pre', { style: { fontSize: '10.5px', maxHeight: '160px', overflow: 'auto', background: '#0a0f15', padding: '6px', borderRadius: '5px', whiteSpace: 'pre-wrap' } });
     procBox.append(el('div.row', {}, el('b', {}, t('stage.' + j.stage, j.stage || '…')), el('span.grow'), Math.round(j.progress) + '%'), bar, info, act, log,
-      el('div.row', {}, el('button.btn.danger', { onclick: async () => { if (await confirmDlg(t('cancel_processing'), t('cancel_processing') + '?', t('cancel_processing'), true)) post(`/api/jobs/${j.id}/cancel`); } }, '■ ', t('cancel_processing')),
+      el('div.row', {}, el('button.btn.danger', { onclick: async () => { if (await confirmDlg(t('stop_title'), t('stop_text'), t('stop_yes'), true, t('stop_no'))) { await post(`/api/jobs/${j.id}/cancel`); toast(t('stopping')); } } }, '■ ', t('stop_yes')),
         el('button.btn.small', { onclick: showLog }, t('show_log'))));
     const upd = (x) => {
       bar.firstChild.style.width = x.progress + '%';

@@ -47,8 +47,8 @@ export function modal(title, body, buttons = [], opts = {}) {
     const f = m.querySelector('input,select,textarea'); if (f) setTimeout(() => f.focus(), 30);
   });
 }
-export async function confirmDlg(title, text, okLabel, danger) {
-  return (await modal(title, el('p', {}, text), [{ label: t('cancel'), value: false }, { label: okLabel || t('ok'), value: true, primary: !danger, danger }], { enter: true })) === true;
+export async function confirmDlg(title, text, okLabel, danger, cancelLabel) {
+  return (await modal(title, el('p', {}, text), [{ label: cancelLabel || t('cancel'), value: false }, { label: okLabel || t('ok'), value: true, primary: !danger, danger }], { enter: true })) === true;
 }
 export async function prompt(title, label, value = '') {
   const inp = el('input', { value, style: { width: '100%' } });
