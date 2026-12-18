@@ -183,6 +183,11 @@ class StageWatchTest(unittest.TestCase):
                 w.tick()
                 self.assertFalse(job.activity["stalled"])
                 self.assertEqual(job.activity["done"], 5)
+                # a 3-hour sleep of the computer is reported as sleep, not as a stall
+                w.last_tick -= 3 * 3600; w.last_change -= 3 * 3600
+                w.tick()
+                self.assertEqual(job.activity["asleep_min"], 180)
+                self.assertFalse(job.activity["stalled"])
             finally:
                 proc.kill()
 

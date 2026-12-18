@@ -367,6 +367,7 @@ class _Watcher:
         self.job, self.root, self.state, self.proc, self.n = job, root, state, proc, n_images
         self.every, self.stop = every, threading.Event()
         self.last_change, self.last_mtime, self.cpu_prev = time.time(), 0.0, None
+        self.last_tick, self.asleep_s = time.time(), 0.0
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     def __enter__(self):
@@ -399,6 +400,13 @@ class _Watcher:
         return max(0.0, 100.0 * (tot - prev[1]) / (now - prev[0]))
 
     def tick(self) -> None:
+        now = time.time()
+        gap = now - self.last_tick - self.every
+        self.last_tick = now
+        if gap > 120:          # the computer was asleep: ODM was frozen, not stuck
+            self.asleep_s += gap
+            self.last_change += gap
+            self.cpu_prev = None
         st = self.state.get("stage")
         root = self.root
         if self.state.get("inner"):
@@ -411,7 +419,8 @@ class _Watcher:
             self.last_mtime = mt
         self.last_change = max(self.last_change, self.state.get("last_line", 0))
         cpu = self._cpu()
-        act = {"idle_min": round((now - self.last_change) / 60, 1), "cpu": None if cpu is None else round(cpu)}
+        act = {"idle_min": round((now - self.last_change) / 60, 1), "cpu": None if cpu is None else round(cpu),
+               "asleep_min": round(self.asleep_s / 60)}
         fp = stage_files_progress(root, st, self.n) if st else None
         if fp:
             act.update(what=fp["what"], done=fp["done"], total=fp["total"])
@@ -421,13 +430,32 @@ class _Watcher:
         self.job.activity = act
 
     def _loop(self):
-        while not self.stop.wait(self.every):
-            try:
-                self.tick()
-            except Cancelled:
-                return
-            except Exception:
-                pass
+        keep_awake(True)
+        try:
+            while not self.stop.wait(self.every):
+                keep_awake(True)
+                try:
+                    self.tick()
+                except Cancelled:
+                    return
+                except Exception:
+                    pass
+        finally:
+            keep_awake(False)
+
+
+def keep_awake(on: bool) -> None:
+    """Stop Windows from going to sleep while ODM works (the screen may still turn off). Without this an idle
+    work laptop sleeps and ODM only runs during the short hourly maintenance wake-ups: days instead of hours.
+    The request belongs to the calling thread and ends with it."""
+    if platform.system() != "Windows":
+        return
+    try:
+        import ctypes
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+    except Exception:
+        pass
 
 
 def kill_leftover_odm(work: Path) -> int:

@@ -60,6 +60,9 @@ addStrings({
   'act.fusion': ['Fusing depth maps into the point cloud', 'Tiefenkarten zur Punktwolke verschmelzen'],
   act_cpu: ['CPU', 'CPU'], act_idle: ['last activity {m} min ago', 'letzte Aktivität vor {m} min'],
   act_working: ['working', 'arbeitet'],
+  act_asleep: ['computer was asleep for {t} (ODM paused)', 'Computer hat {t} geschlafen (ODM pausiert)'],
+  awake_hint: ['HORUS keeps Windows awake while modelling. On a laptop keep it plugged in and the lid open (or set "closing the lid: do nothing").',
+    'HORUS hält Windows während der Modellierung wach. Laptop am Netzteil lassen und Deckel offen (oder „Zuklappen: Nichts unternehmen“ einstellen).'],
   act_stalled: ['ODM has not written anything for {m} minutes and the processor is idle. It is probably stuck: cancel, then use "Resume where it stopped".',
     'ODM hat seit {m} Minuten nichts geschrieben und der Prozessor ist untätig. Vermutlich hängt es: abbrechen, dann „An der Abbruchstelle fortsetzen“.'],
   resume: ['Resume where it stopped', 'An der Abbruchstelle fortsetzen'],
@@ -433,7 +436,8 @@ export async function mount(root, app) {
     const info = el('div.dim');
     const act = el('div.dim', { style: { fontSize: '12px' } });
     const log = el('pre', { style: { fontSize: '10.5px', maxHeight: '160px', overflow: 'auto', background: '#0a0f15', padding: '6px', borderRadius: '5px', whiteSpace: 'pre-wrap' } });
-    procBox.append(el('div.row', {}, el('b', {}, t('stage.' + j.stage, j.stage || '…')), el('span.grow'), Math.round(j.progress) + '%'), bar, info, act, log,
+    procBox.append(el('div.row', {}, el('b', {}, t('stage.' + j.stage, j.stage || '…')), el('span.grow'), Math.round(j.progress) + '%'), bar, info, act,
+      el('div.faint', { style: { fontSize: '11px' } }, t('awake_hint')), log,
       el('div.row', {}, el('button.btn.danger', { onclick: async () => { if (await confirmDlg(t('stop_title'), t('stop_text'), t('stop_yes'), true, t('stop_no'))) { await post(`/api/jobs/${j.id}/cancel`); toast(t('stopping')); } } }, '■ ', t('stop_yes')),
         el('button.btn.small', { onclick: showLog }, t('show_log'))));
     const upd = (x) => {
@@ -448,7 +452,8 @@ export async function mount(root, app) {
       else if (a.stalled) act.textContent = '⚠ ' + t('act_stalled').replace('{m}', Math.round(a.idle_min));
       else act.textContent = [a.what ? `${t('act.' + a.what, a.what)}${a.total > 1 ? ` ${a.done} / ${a.total}` : ''}` : '',
         a.cpu != null ? `${t('act_cpu')} ${a.cpu} %` : '',
-        a.idle_min >= 2 ? t('act_idle').replace('{m}', Math.round(a.idle_min)) : t('act_working')].filter(Boolean).join(' · ');
+        a.idle_min >= 2 ? t('act_idle').replace('{m}', Math.round(a.idle_min)) : t('act_working'),
+        a.asleep_min >= 5 ? t('act_asleep').replace('{t}', fmtTime(a.asleep_min * 60)) : ''].filter(Boolean).join(' · ');
     };
     upd(j);
     waitJob(j, upd).then(async () => {
