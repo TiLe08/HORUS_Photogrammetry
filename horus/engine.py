@@ -32,7 +32,11 @@ PRESETS = {
     "high": {"feature-quality": "high", "pc-quality": "high", "mesh-size": 2000000, "mesh-octree-depth": 12,
              "orthophoto-resolution": 1.5, "dem-resolution": 3},
 }
-COMMON = {"use-3dmesh": True, "dsm": True, "dtm": True, "cog": True, "pc-classify": False}
+COMMON = {"use-3dmesh": True, "dsm": True, "dtm": True, "cog": True, "pc-classify": False,
+          "skip-report": True}          # HORUS makes its own report; ODM's PDF report only costs time
+# "fast": the dense point cloud skips its refinement pass (about half the time of the slowest stage) and the
+# texture skips global colour levelling. Geometry and scale come from the same camera alignment as before.
+SPEED = {"balanced": {}, "fast": {"pc-skip-geometric": True, "texturing-skip-global-seam-leveling": True}}
 
 
 def _which_odm_native(path: str) -> Path | None:
@@ -189,7 +193,7 @@ def pick_mode(info: dict, s: dict) -> str | None:
     return None
 
 
-def estimate(n_images: int, preset: str, info: dict, low_memory: bool = False) -> dict:
+def estimate(n_images: int, preset: str, info: dict, low_memory: bool = False, speed: str = "balanced") -> dict:
     """Runtime, memory and disk estimate, plus the memory level HORUS will use on this computer."""
     per_img = {"preview": 2.0, "standard": 5.0, "high": 11.0}[preset]   # CPU seconds per image, 8 cores
     cores = max(1, info.get("cpus") or 4)
@@ -197,7 +201,7 @@ def estimate(n_images: int, preset: str, info: dict, low_memory: bool = False) -
     pl = odmplan.plan(n_images, preset, info, PRESETS[preset], 2 if low_memory else 0)
     conc = pl["options"].get("max-concurrency") or cores
     slow = {0: 1.0, 1: 1.1, 2: 0.9, 3: 1.25, 4: 1.6}[pl["level"]] * max(1.0, cores / max(1, conc)) ** 0.5
-    minutes = n_images * per_img * 8 / cores / 60 * (0.55 if gpu else 1.0) * slow + 3
+    minutes = n_images * per_img * 8 / cores / 60 * (0.55 if gpu else 1.0) * slow * (0.65 if speed == "fast" else 1) + 3
     disk = n_images * {"preview": 0.012, "standard": 0.03, "high": 0.06}[preset] * (1.4 if "split" in pl["options"] else 1) + 1
     warn = []
     if pl["level"] >= 3:
@@ -214,7 +218,7 @@ def estimate(n_images: int, preset: str, info: dict, low_memory: bool = False) -
 def build_args(opts: dict, boundary_file: Path | None, gcp_file: Path | None, info: dict,
                overrides: dict | None = None) -> list[str]:
     preset = PRESETS.get(opts.get("preset", "standard"), PRESETS["standard"])
-    o = dict(COMMON) | dict(preset)
+    o = dict(COMMON) | dict(preset) | SPEED.get(opts.get("speed") or "balanced", {})
     for k in ("orthophoto-resolution", "mesh-size", "feature-quality", "pc-quality"):
         if opts.get(k):
             o[k] = opts[k]

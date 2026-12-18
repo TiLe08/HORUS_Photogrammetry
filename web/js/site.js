@@ -65,6 +65,10 @@ addStrings({
     'HORUS hält Windows während der Modellierung wach. Laptop am Netzteil lassen und Deckel offen (oder „Zuklappen: Nichts unternehmen“ einstellen).'],
   act_stalled: ['ODM has not written anything for {m} minutes and the processor is idle. It is probably stuck: cancel, then use "Resume where it stopped".',
     'ODM hat seit {m} Minuten nichts geschrieben und der Prozessor ist untätig. Vermutlich hängt es: abbrechen, dann „An der Abbruchstelle fortsetzen“.'],
+  speed: ['Speed', 'Tempo'], 'speed.balanced': ['Balanced (best point cloud)', 'Ausgewogen (beste Punktwolke)'],
+  'speed.fast': ['Fast (about a third less time)', 'Schnell (etwa ein Drittel weniger Zeit)'],
+  speed_hint: ['Fast skips the refinement pass of the dense point cloud and the colour levelling of the texture. Camera alignment and scale are identical. Fewer images help most: exclude the images the image check marks as redundant.',
+    'Schnell lässt den Verfeinerungsdurchgang der dichten Punktwolke und den Farbausgleich der Textur weg. Kameraausrichtung und Maßstab sind identisch. Am meisten helfen weniger Bilder: die von der Bildprüfung als überflüssig markierten Bilder ausschließen.'],
   resume: ['Resume where it stopped', 'An der Abbruchstelle fortsetzen'],
   ortho_res: ['Orthophoto resolution', 'Orthofoto-Auflösung'], boundary_buffer: ['Model margin around area', 'Modellrand um die Fläche'],
   estimate: ['Estimate', 'Schätzung'], est_time: ['Time', 'Dauer'], est_ram: ['Memory', 'Arbeitsspeicher'], est_disk: ['Disk', 'Speicherplatz'],
@@ -391,7 +395,7 @@ export async function mount(root, app) {
   }
 
   // ---------- processing ----------
-  const popts = Object.assign({ preset: 'standard', memory: 'auto', boundary_buffer: 30 }, (p.processing && p.processing.options) || {});
+  const popts = Object.assign({ preset: 'standard', memory: 'auto', speed: 'balanced', boundary_buffer: 30 }, (p.processing && p.processing.options) || {});
   delete popts.resume; delete popts.rerun_from;
   if (popts.low_memory && !(p.processing.options || {}).memory) popts.memory = 'low';
   delete popts.low_memory;
@@ -402,6 +406,8 @@ export async function mount(root, app) {
     const est = el('div.card.col', {}, t('loading'));
     procBox.append(
       field(t('preset'), popts, 'preset', { options: ['preview', 'standard', 'high'].map(v => ({ value: v, label: t('preset.' + v) })), onchange: refreshEst }),
+      field(t('speed'), popts, 'speed', { options: ['balanced', 'fast'].map(v => ({ value: v, label: t('speed.' + v) })), onchange: refreshEst }),
+      el('div.faint', { style: { fontSize: '11px' } }, t('speed_hint')),
       field(t('mem_mode'), popts, 'memory', { options: ['auto', 'low', 'off'].map(v => ({ value: v, label: t('mem.' + v) })), onchange: refreshEst }),
       el('div.faint', { style: { fontSize: '11px' } }, t('mem_hint')),
       field(t('boundary_buffer'), popts, 'boundary_buffer', { unit: 'm' }),
@@ -417,7 +423,7 @@ export async function mount(root, app) {
       el('button.btn.small', { onclick: noDrone, title: t('no_drone_hint') }, '🛰 ', t('no_drone')));
     async function refreshEst() {
       try {
-        const e = await get(`/api/projects/${pid}/estimate?preset=${popts.preset}&memory=${popts.memory}`);
+        const e = await get(`/api/projects/${pid}/estimate?preset=${popts.preset}&memory=${popts.memory}&speed=${popts.speed}`);
         const s = e.system;
         est.innerHTML = '';
         est.append(

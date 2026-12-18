@@ -86,11 +86,12 @@ def level_options(level: int, base: dict, n_images: int, preset: str, info: dict
     ram = info.get("ram_gb") or 8.0
     cpus = info.get("cpus") or 4
     if level >= 1:
-        o["max-concurrency"] = max(1, min(cpus, int(ram // 4)))
+        # parallel work is what makes ODM fast; a too-high value is caught by the out-of-memory recovery
+        o["max-concurrency"] = max(1, min(cpus, max(2, int(ram // 3))))
         o["pc-quality"] = _down(base.get("pc-quality", "medium"))
         o["use-hybrid-bundle-adjustment"] = n_images > 300
     if level >= 2:
-        o["max-concurrency"] = max(1, min(cpus, int(ram // 6)))
+        o["max-concurrency"] = max(1, min(cpus, max(2, int(ram // 4))))
         o["feature-quality"] = _down(base.get("feature-quality", "high"))
         o["pc-quality"] = "low" if base.get("pc-quality") in ("high", "ultra", "medium") else "lowest"
         o["mesh-octree-depth"] = min(int(base.get("mesh-octree-depth", 11)), 10)

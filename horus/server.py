@@ -400,11 +400,11 @@ def delete_gcp(pid: str):
 
 # ---- processing ---------------------------------------------------------------------------------
 @app.get("/api/projects/{pid}/estimate")
-def estimate(pid: str, preset: str = "standard", memory: str = "auto"):
+def estimate(pid: str, preset: str = "standard", memory: str = "auto", speed: str = "balanced"):
     _pdir(pid)
     n = sum(1 for i in projects.images(pid) if i.get("include"))
     info = engine.system_info()
-    e = engine.estimate(n, preset if preset in engine.PRESETS else "standard", info, memory == "low")
+    e = engine.estimate(n, preset if preset in engine.PRESETS else "standard", info, memory == "low", speed)
     if memory == "off":
         e |= {"level": 0, "chunk": None, "ram_gb": e["ram_full_gb"],
               "warnings": [w for w in e["warnings"] if w != "chunked"] + (["ram"] if e["ram_full_gb"] > e["usable_gb"] else [])}
