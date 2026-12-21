@@ -851,7 +851,19 @@ def index():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/", StaticFiles(directory=str(WEB)), name="web")
+class _UIFiles(StaticFiles):
+    """Program files must never come from a stale browser cache after an update: a new model.js with an
+    old main.js shows the Model tabs but cannot open them. "no-cache" still lets the browser reuse a file
+    whose ETag has not changed, so this costs one cheap local check per file."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        if not path.replace("\\", "/").startswith("vendor/"):
+            r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/", _UIFiles(directory=str(WEB)), name="web")
 
 
 def main():
