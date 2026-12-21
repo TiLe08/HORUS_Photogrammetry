@@ -16,10 +16,21 @@ export function defaultShadeAngle(lat) { return Math.max(10, 90 - Math.abs(lat) 
 // Resolve the effective parameters of a formation (formation overrides on top of the mount preset)
 export function params(f, mount, mod) {
   const p = Object.assign({ tilt: 0, standoff: 0.1, colGap: 0.02, rowGap: 0.02, ridgeGap: 0.05, edgeGap: 0.3, modulesHigh: 1, orient: 'portrait' }, mount);
-  for (const k of ['tilt', 'standoff', 'colGap', 'rowGap', 'ridgeGap', 'edgeGap', 'modulesHigh', 'orient', 'modulesWide', 'tableGap']) if (f[k] !== undefined && f[k] !== null && f[k] !== '') p[k] = f[k];
+  for (const k of ['tilt', 'standoff', 'colGap', 'rowGap', 'ridgeGap', 'edgeGap', 'modulesHigh', 'orient', 'modulesWide', 'tableGap', 'rowsPerBlock', 'blockGap']) if (f[k] !== undefined && f[k] !== null && f[k] !== '') p[k] = f[k];
   p.type = mount.type; p.obstacleGap = f.obstacleGap ?? 0.3; p.angle = f.angle || 0; p.azimuth = f.azimuth ?? 180;
   p.shadeAngle = f.shadeAngle ?? 15; p.mod = mod;
   return p;
+}
+
+/* Positions along one grid axis with an extra gap after every `every` modules (or table rows).
+   `gap` is the full width of that gap, replacing the normal spacing `normal` at block borders.
+   pos(i) = start of module i; pos.range(lo, hi) = index range that covers [lo, hi]. */
+export function blockAxis(start, pitch, every, gap, normal) {
+  const n = every > 0 ? Math.round(every) : 0, extra = n ? (+gap || 0) - (+normal || 0) : 0;
+  const pos = (i) => start + i * pitch + (n ? Math.floor(i / n) * extra : 0);
+  const pmin = Math.max(1e-3, pitch + (n ? Math.min(0, extra) / n : 0)), pmax = pitch + (n ? Math.max(0, extra) / n : 0);
+  pos.range = (lo, hi) => [Math.floor((lo - start) / (lo < start ? pmin : pmax)) - 1 - n, Math.ceil((hi - start) / (hi > start ? pmin : pmax)) + 1 + n];
+  return pos;
 }
 
 /* layout(surface, formation, mount, module, opts)
@@ -33,7 +44,7 @@ export function layout(S, f, mount, mod, opts = {}) {
   const obst = (opts.obstacles || []).map(o => o.st).concat(S.holesSt || []);
   const { across, along } = moduleDims(mod, P.orient);
   const cells = [];
-  let total = 0, anchorOut = null, pitchOut = null;
+  let total = 0, anchorOut = null, pitchOut = null, rowGapOut = P.rowGap;
   const Z = zones.map(z => prepZone(z, Math.max(1, Math.sqrt(Math.abs(polyArea(z)) / Math.max(4, z.length)))));
   const obb = obst.map(o => bbox(o));
   const ok = (rect) => Z.some(z => insideZone(z, rect, P.edgeGap)) && obst.every((o, i) => clearOf(rect, o, P.obstacleGap, obb[i]));
@@ -48,13 +59,12 @@ export function layout(S, f, mount, mod, opts = {}) {
     const anchor = f.anchor || [g0 + P.edgeGap + sh[0], h0 + P.edgeGap + sh[1]];
     anchorOut = anchor;
     const pa = across + P.colGap, pb = along + P.rowGap;
-    const tw = P.modulesWide > 0 ? P.modulesWide : 0, tg = (P.tableGap ?? 0.3) - P.colGap;
-    const xOf = (i) => anchor[0] + i * pa + (tw ? Math.floor(i / tw) * tg : 0);
-    const iMin = Math.floor((g0 - anchor[0]) / pa) - 1, iMax = Math.ceil((g1 - anchor[0]) / pa) + 1;
-    const jMin = Math.floor((h0 - anchor[1]) / pb) - 1, jMax = Math.ceil((h1 - anchor[1]) / pb) + 1;
+    const xOf = blockAxis(anchor[0], pa, P.modulesWide, P.tableGap ?? 0.3, P.colGap);
+    const yOf = blockAxis(anchor[1], pb, P.rowsPerBlock, P.blockGap ?? 0.3, P.rowGap);
+    const [iMin, iMax] = xOf.range(g0, g1), [jMin, jMax] = yOf.range(h0, h1);
     const n = S.normal;
     for (let j = jMin; j <= jMax; j++) for (let i = iMin; i <= iMax; i++) {
-      const x0 = xOf(i), y0 = anchor[1] + j * pb;
+      const x0 = xOf(i), y0 = yOf(j);
       if (x0 + across < g0 || x0 > g1) continue;
       const rect = [[x0, y0], [x0 + across, y0], [x0 + across, y0 + along], [x0, y0 + along]].map(fromG);
       if (!ok(rect)) continue;
@@ -80,21 +90,21 @@ export function layout(S, f, mount, mod, opts = {}) {
     const ew = P.type === 'eastwest';
     const depth = ew ? 2 * dp + P.ridgeGap : dp;
     const pitch = depth + rowGap;
-    pitchOut = pitch;
+    pitchOut = pitch; rowGapOut = rowGap;
     const [g0, h0, g1, h1] = bbox(zones.flat().map(toG));
     const sh = f.shift ? toG(f.shift) : [0, 0];
     if (f.gshift) { sh[0] += f.gshift[0]; sh[1] += f.gshift[1]; }
     const anchor = f.anchor || [g0 + P.edgeGap + sh[0], h0 + P.edgeGap + sh[1]];
     anchorOut = anchor;
     const pa = across + P.colGap;
-    const tw = P.modulesWide > 0 ? P.modulesWide : 0, tg = (P.tableGap ?? 0.5) - P.colGap;
-    const xOf = (i) => anchor[0] + i * pa + (tw ? Math.floor(i / tw) * tg : 0);
-    const iMin = Math.floor((g0 - anchor[0]) / pa) - 1, iMax = Math.ceil((g1 - anchor[0]) / pa) + 1;
-    const jMin = Math.floor((h0 - anchor[1]) / pitch) - 1, jMax = Math.ceil((h1 - anchor[1]) / pitch) + 1;
+    const xOf = blockAxis(anchor[0], pa, P.modulesWide, P.tableGap ?? 0.5, P.colGap);
+    // at a block border the clear distance between tables is blockGap, never less than the normal row gap
+    const qOf = blockAxis(anchor[1], pitch, P.rowsPerBlock, Math.max(rowGap, P.blockGap ?? rowGap + 1), rowGap);
+    const [iMin, iMax] = xOf.range(g0, g1), [jMin, jMax] = qOf.range(h0, h1);
     const up = S.normal[2] > 0 ? S.normal : mul(S.normal, -1);
     const sides = ew ? [0, 1] : [0];
     for (let j = jMin; j <= jMax; j++) {
-      const q0 = anchor[1] + j * pitch;
+      const q0 = qOf(j);
       for (let i = iMin; i <= iMax; i++) {
         const x0 = xOf(i);
         if (x0 + across < g0 || x0 > g1) continue;
@@ -136,7 +146,7 @@ export function layout(S, f, mount, mod, opts = {}) {
     c.tilt = Math.acos(Math.min(1, Math.abs(n[2]))) / D2R;
     c.az = c.tilt < 0.5 ? 180 : ((Math.atan2(n[0], n[1]) / D2R + (opts.convergence || 0)) % 360 + 360) % 360;
   }
-  return { cells, total, params: P, anchor: anchorOut, pitch: pitchOut };
+  return { cells, total, params: P, anchor: anchorOut, pitch: pitchOut, rowGap: rowGapOut };
 }
 
 // Best grid offset (most modules) like PV*SOL's automatic placement: tries n x n sub-pitch offsets.

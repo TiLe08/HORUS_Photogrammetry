@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 const P = new URL('../../web/js/plan/', import.meta.url).href;
 const { layout, optimizeOffset } = await import(P + 'layout.js');
 const { buildingFaces, defaultBuilding } = await import(P + 'buildings.js');
-const { makeSurface, planeBasis, rect3 } = await import(P + 'geom.js');
+const { makeSurface, planeBasis, rect3, alignedBox, edgeNear, gridFrame, nearestQuarter, polyArea } = await import(P + 'geom.js');
+const { blockAxis } = await import(P + 'layout.js');
 const { prepSurface } = await import(P + 'store.js');
 const { MOUNTS, MODULES } = await import(P + 'data.js');
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log('ok', name); };
@@ -132,5 +133,47 @@ ok('yearly map: a wall shades the ground north of it, not south of it', () => {
   const r = msgs.find(m => m.type === 'result').res;
   assert.ok(r.shade[0] > 0.99, 'north of the wall: ' + r.shade[0]);
   assert.ok(r.shade[1] < 0.01, 'south of the wall: ' + r.shade[1]);
+});
+ok('gaps every x modules across and every y rows', () => {
+  const S = flat(30, 20), m = mount('k2-crossrail');
+  const L = layout(S, { removed: [], modulesWide: 4, tableGap: 1.0, rowsPerBlock: 3, blockGap: 0.8, gshift: [0, 0] }, m, MODULES[0]);
+  const xs = [...new Set(L.cells.map(c => +c.st[0][0].toFixed(3)))].sort((a, b) => a - b);
+  const ys = [...new Set(L.cells.map(c => +c.st[0][1].toFixed(3)))].sort((a, b) => a - b);
+  const w = MODULES[0].w / 1000, h = MODULES[0].h / 1000;
+  const gx = xs.slice(1).map((x, i) => +(x - xs[i] - w).toFixed(3)), gy = ys.slice(1).map((y, i) => +(y - ys[i] - h).toFixed(3));
+  assert.deepEqual(gx.slice(0, 8), [0.02, 0.02, 0.02, 1, 0.02, 0.02, 0.02, 1]);
+  assert.deepEqual(gy.slice(0, 6), [0.02, 0.02, 0.8, 0.02, 0.02, 0.8]);
+  const plain = layout(S, { removed: [], gshift: [0, 0] }, m, MODULES[0]);
+  assert.ok(L.cells.length < plain.cells.length && L.cells.length > 0.6 * plain.cells.length);
+});
+ok('gaps between table rows never shrink the row distance', () => {
+  const S = flat(30, 30), m = mount('k2-sdome610');
+  const a = layout(S, { removed: [], azimuth: 180, rowsPerBlock: 2, blockGap: 2.0, gshift: [0, 0] }, m, MODULES[0]);
+  const qs = [...new Set(a.cells.map(c => +c.st[0][1].toFixed(3)))].sort((x, y) => x - y);
+  const d = qs.slice(1).map((q, i) => +(q - qs[i]).toFixed(3));
+  assert.ok(Math.abs(d[1] - d[0] - (2.0 - 0.15)) < 1e-3, d.join());
+  const b = layout(S, { removed: [], azimuth: 180, rowsPerBlock: 2, blockGap: 0, gshift: [0, 0] }, m, MODULES[0]);
+  assert.equal(b.cells.length, layout(S, { removed: [], azimuth: 180, gshift: [0, 0] }, m, MODULES[0]).cells.length);
+});
+ok('block axis covers the range with negative indices', () => {
+  const x = blockAxis(5, 1.1, 3, 2, 0.1), [i0, i1] = x.range(-20, 30);
+  assert.ok(x(i0) <= -20 && x(i1) >= 30);
+});
+ok('frames follow a rotated roof edge', () => {
+  const ang = 30 * Math.PI / 180, roof = rect3([0, 0], [10 * Math.cos(ang), 10 * Math.sin(ang)], [10 * Math.cos(ang) - 6 * Math.sin(ang), 10 * Math.sin(ang) + 6 * Math.cos(ang)]);
+  const ed = edgeNear([3, 1.2], [roof]);
+  assert.ok(Math.abs(ed.ang - ang) < 1e-9);
+  const box = alignedBox([1, 1.5], [6, 5], ed.ang);
+  const e01 = Math.atan2(box[1][1] - box[0][1], box[1][0] - box[0][0]);
+  assert.ok(Math.abs(Math.sin(e01 - ang)) < 1e-9);
+  assert.ok(Math.hypot(box[2][0] - 6, box[2][1] - 5) < 1e-9);
+  assert.ok(Math.abs(polyArea(box)) > 1);
+  assert.equal(nearestQuarter(118, 0), 28); assert.equal(nearestQuarter(-80, 0), 10);
+});
+ok('module frame runs along the rows of a turned array', () => {
+  const L = layout(flat(20, 20), { removed: [], angle: 25 }, mount('k2-crossrail'), MODULES[0]);
+  const F = gridFrame(L.cells);
+  assert.ok(Math.abs(F.ang * 180 / Math.PI - 25) < 1e-6);
+  for (const c of L.cells) { const g = F.toG(c.center); const h = F.hull.map(F.toG); assert.ok(g[0] >= h[0][0] - 1e-6 && g[0] <= h[1][0] + 1e-6); }
 });
 console.log(`${n} tests passed`);

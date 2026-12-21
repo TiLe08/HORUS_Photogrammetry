@@ -43,10 +43,14 @@ Die Ebenen und Gebäude erscheinen auch in Schritt 4.
 * Fläche anklicken → Klasse ändern oder löschen. Fehlende Flächen und Hindernisse zeichnen.
 
 ## 4. PV-Planung
-* **Module:** Fläche anklicken → *Ausgewählte Fläche belegen*, oder *Modulfeld zeichnen*, oder
-  *Alle geeigneten Flächen belegen*. In der Feldkarte Modul, Montagesystem (K2, T.Werk, generisch),
-  Neigung, Ausrichtung, Abstände. Feld ziehen = verschieben, **Q/E** = drehen,
-  Modul anklicken + **Entf** = einzelnes Modul entfernen, *Einzelne Module* = mehrere an/aus.
+* **Module:** Fläche anklicken → *Ausgewählte Fläche belegen*, oder *Modulfeld aufziehen (Rahmen)* /
+  *Modulfeld zeichnen (Polygon)*, oder *Alle geeigneten Flächen belegen*. Der Rahmen folgt der
+  nächsten Dachkante (nicht der Karte); **R** = nächste Kante, **Q/E** = drehen, **Alt** = Kartennord.
+  Die Modulreihen übernehmen die Richtung des Rahmens. In der Feldkarte Modul, Montagesystem
+  (K2, T.Werk, generisch), Neigung, Ausrichtung, Abstände, *Lücken im Modulfeld* (Lücke alle x Module
+  quer und alle y Reihen, Breite einstellbar). *An Dachkante ausrichten…* → Kante anklicken.
+  Feld ziehen = verschieben, **Q/E** = drehen, Modul anklicken + **Entf** = einzelnes Modul entfernen,
+  *Einzelne Module* = mehrere an/aus (der Auswahlrahmen läuft entlang der Modulreihen).
   *Teilen*, *Verbinden*, *Als Montage-Vorlage speichern*.
 * **Gebäude:** Rechteck (2 Klicks Kante, 3. Klick Tiefe) oder Polygon. Dachform Flach, Pult,
   Sattel, Walm, Zelt, Shed; Höhe, Neigung, Richtung; Textur aus Orthofoto oder Plan.
