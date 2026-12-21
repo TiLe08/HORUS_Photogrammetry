@@ -24,7 +24,8 @@ export const MODULE_TEMPLATES = [
    type: parallel (in the surface plane) | south (tilted tables facing one azimuth) | eastwest (back-to-back pairs)
    faces: surface classes it fits. standoff = height of the lower module edge above the surface (m).
    rowGap: m or 'auto' (from the limiting sun elevation, see shadeAngle). modulesHigh = module rows per table.
-   u0/u1: Faiman heat transfer (W/m²K, W/m²K per m/s) for the module temperature. */
+   u0/u1: Faiman heat transfer (W/m²K, W/m²K per m/s) for the module temperature.
+   azimuth (optional): default facing in true degrees for tilted tables (e.g. 90 for vertical east/west fences). */
 export const MOUNTS = [
   { id: 'k2-crossrail', maker: 'K2 Systems', name: 'CrossRail (pitched roof, parallel)', type: 'parallel', faces: ['roof', 'flat_roof'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
   { id: 'k2-speedrail', maker: 'K2 Systems', name: 'SpeedRail (trapezoidal sheet, parallel)', type: 'parallel', faces: ['roof', 'flat_roof'], tilt: 0, standoff: 0.07, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 19, u1: 2.5 },
@@ -41,6 +42,44 @@ export const MOUNTS = [
   { id: 'gen-field-south', maker: 'Generic', name: 'Generic ground mount south (2 portrait)', type: 'south', faces: ['field', 'paved'], tilt: 20, standoff: 0.8, colGap: 0.02, rowGap: 'auto', orient: 'portrait', modulesHigh: 2, edgeGap: 3.0, u0: 25, u1: 6.84 },
   { id: 'gen-field-ew', maker: 'Generic', name: 'Generic ground mount east/west (2 landscape)', type: 'eastwest', faces: ['field', 'paved'], tilt: 12, standoff: 0.6, colGap: 0.02, rowGap: 2.5, ridgeGap: 0.1, orient: 'landscape', modulesHigh: 2, edgeGap: 3.0, u0: 25, u1: 6.84 },
   { id: 'gen-facade', maker: 'Generic', name: 'Facade, flush (rear-ventilated)', type: 'parallel', faces: ['facade'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 18, u1: 2.5 },
+  // added 12/2026: more systems, east/west in particular. Tilts and gaps are typical catalogue values for planning; check the
+  // manufacturer's planning tool (ballast, wind zone, exact row spacing) before quoting.
+  // flat roof, east/west pairs
+  { id: 'schletter-fixgrid-ew10', maker: 'Schletter', name: 'FixGrid Pro east/west 10°', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.25, ridgeGap: 0.05, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'ibc-aerofix-ew10', maker: 'IBC Solar', name: 'AeroFix G3.1 east/west 10°', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.30, ridgeGap: 0.05, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'renusol-fs10ew', maker: 'Renusol', name: 'FS10-EW east/west 10°', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.08, colGap: 0.02, rowGap: 0.25, ridgeGap: 0.04, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'novotegra-fd3-ew10', maker: 'novotegra', name: 'Flat roof III east/west 10°', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.30, ridgeGap: 0.05, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'valk-valkpro-ew10', maker: 'Van der Valk', name: 'ValkPro+ east/west 10° (landscape)', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.30, ridgeGap: 0.05, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'valk-p10-ew', maker: 'Van der Valk', name: 'ValkPro P10 east/west 10° (portrait)', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.30, ridgeGap: 0.05, orient: 'portrait', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'esdec-flatfix-wave-ew', maker: 'Esdec', name: 'FlatFix Wave Plus east/west 13°', type: 'eastwest', faces: ['flat_roof'], tilt: 13, standoff: 0.08, colGap: 0.02, rowGap: 0.25, ridgeGap: 0.04, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.2 },
+  { id: 'voestalpine-ifix-ew', maker: 'voestalpine', name: 'iFIX east/west 10°', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.08, colGap: 0.02, rowGap: 0.25, ridgeGap: 0.05, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'gen-roof-ew15', maker: 'Generic', name: 'Flat roof east/west 15°', type: 'eastwest', faces: ['flat_roof'], tilt: 15, standoff: 0.10, colGap: 0.02, rowGap: 0.4, ridgeGap: 0.05, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 22, u1: 3.5 },
+  { id: 'gen-roof-ew-portrait', maker: 'Generic', name: 'Flat roof east/west 10° (portrait)', type: 'eastwest', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.3, ridgeGap: 0.05, orient: 'portrait', modulesHigh: 1, edgeGap: 0.5, u0: 21, u1: 3.0 },
+  { id: 'gen-roof-ew-low', maker: 'Generic', name: 'Flat roof east/west 5° (low profile, light roofs)', type: 'eastwest', faces: ['flat_roof'], tilt: 5, standoff: 0.06, colGap: 0.02, rowGap: 0.2, ridgeGap: 0.03, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 20, u1: 2.8 },
+  // ground mount east/west
+  { id: 'gen-field-ew-3l', maker: 'Generic', name: 'Ground mount east/west 15° (3 landscape per side)', type: 'eastwest', faces: ['field', 'paved'], tilt: 15, standoff: 0.6, colGap: 0.02, rowGap: 3.0, ridgeGap: 0.1, orient: 'landscape', modulesHigh: 3, edgeGap: 3.0, u0: 25, u1: 6.84 },
+  { id: 'gen-field-ew-1p', maker: 'Generic', name: 'Ground mount east/west 10° (1 portrait per side)', type: 'eastwest', faces: ['field', 'paved'], tilt: 10, standoff: 0.5, colGap: 0.02, rowGap: 1.5, ridgeGap: 0.1, orient: 'portrait', modulesHigh: 1, edgeGap: 3.0, u0: 25, u1: 6.84 },
+  { id: 'gen-vertical-ew', maker: 'Generic', name: 'Vertical bifacial fence, faces east/west (agri-PV)', type: 'south', azimuth: 90, faces: ['field'], tilt: 90, standoff: 0.8, colGap: 0.02, rowGap: 8.0, orient: 'landscape', modulesHigh: 2, edgeGap: 3.0, u0: 27, u1: 7.0 },
+  // flat roof / ground, one direction
+  { id: 'schletter-fixgrid-s15', maker: 'Schletter', name: 'FixGrid Pro south 15°', type: 'south', faces: ['flat_roof', 'field', 'paved'], tilt: 15, standoff: 0.12, colGap: 0.02, rowGap: 0.45, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 23, u1: 4.0 },
+  { id: 'ibc-aerofix-s', maker: 'IBC Solar', name: 'AeroFix G3.1 south 10°', type: 'south', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.30, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 22, u1: 3.5 },
+  { id: 'valk-valkpro-s10', maker: 'Van der Valk', name: 'ValkPro+ south 10°', type: 'south', faces: ['flat_roof'], tilt: 10, standoff: 0.10, colGap: 0.02, rowGap: 0.30, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 22, u1: 3.5 },
+  { id: 'esdec-flatfix-fusion-s', maker: 'Esdec', name: 'FlatFix Fusion south 13°', type: 'south', faces: ['flat_roof'], tilt: 13, standoff: 0.10, colGap: 0.02, rowGap: 0.40, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 22, u1: 3.8 },
+  { id: 'renusol-console', maker: 'Renusol', name: 'ConSole+ (ballast tub, 15°)', type: 'south', faces: ['flat_roof', 'field', 'paved'], tilt: 15, standoff: 0.10, colGap: 0.05, rowGap: 0.6, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 23, u1: 4.0 },
+  { id: 'gen-field-south-3l', maker: 'Generic', name: 'Ground mount south 20° (3 landscape)', type: 'south', faces: ['field', 'paved'], tilt: 20, standoff: 0.8, colGap: 0.02, rowGap: 'auto', orient: 'landscape', modulesHigh: 3, edgeGap: 3.0, u0: 25, u1: 6.84 },
+  { id: 'gen-field-south-4l', maker: 'Generic', name: 'Ground mount south 25° (4 landscape)', type: 'south', faces: ['field', 'paved'], tilt: 25, standoff: 0.8, colGap: 0.02, rowGap: 'auto', orient: 'landscape', modulesHigh: 4, edgeGap: 3.0, u0: 25, u1: 6.84 },
+  { id: 'gen-field-south-1p', maker: 'Generic', name: 'Ground mount south 25° (1 portrait, single post)', type: 'south', faces: ['field', 'paved'], tilt: 25, standoff: 0.6, colGap: 0.02, rowGap: 'auto', orient: 'portrait', modulesHigh: 1, edgeGap: 3.0, u0: 25, u1: 6.84 },
+  { id: 'gen-carport', maker: 'Generic', name: 'Solar carport (5°, 2.6 m clearance)', type: 'south', faces: ['paved', 'field'], tilt: 5, standoff: 2.6, colGap: 0.02, rowGap: 1.0, orient: 'portrait', modulesHigh: 3, edgeGap: 0.5, u0: 27, u1: 6.0 },
+  // pitched roof, parallel
+  { id: 'schletter-rapid2', maker: 'Schletter', name: 'Rapid2+ (tiled roof, parallel)', type: 'parallel', faces: ['roof'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
+  { id: 'ibc-topfix200', maker: 'IBC Solar', name: 'TopFix 200 (pitched roof, parallel)', type: 'parallel', faces: ['roof'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
+  { id: 'renusol-variosole', maker: 'Renusol', name: 'VarioSole+ (pitched roof, parallel)', type: 'parallel', faces: ['roof'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
+  { id: 'novotegra-pitched', maker: 'novotegra', name: 'Pitched roof (rails, parallel)', type: 'parallel', faces: ['roof'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
+  { id: 'esdec-clickfit-evo', maker: 'Esdec', name: 'ClickFit EVO (tiled roof, parallel)', type: 'parallel', faces: ['roof'], tilt: 0, standoff: 0.09, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
+  { id: 'gen-roof-landscape', maker: 'Generic', name: 'Roof parallel, landscape', type: 'parallel', faces: ['roof', 'flat_roof'], tilt: 0, standoff: 0.10, colGap: 0.02, rowGap: 0.02, orient: 'landscape', modulesHigh: 1, edgeGap: 0.3, u0: 20, u1: 3.0 },
+  { id: 'gen-trapezoid-short', maker: 'Generic', name: 'Trapezoidal sheet, short rail (parallel)', type: 'parallel', faces: ['roof', 'flat_roof'], tilt: 0, standoff: 0.06, colGap: 0.02, rowGap: 0.02, orient: 'portrait', modulesHigh: 1, edgeGap: 0.3, u0: 19, u1: 2.5 },
+  { id: 'gen-inroof', maker: 'Generic', name: 'In-roof (integrated, replaces tiles)', type: 'parallel', faces: ['roof'], tilt: 0, standoff: 0.03, colGap: 0.01, rowGap: 0.01, orient: 'portrait', modulesHigh: 1, edgeGap: 0.2, u0: 15, u1: 1.5 },
+  { id: 'gen-flat-flush', maker: 'Generic', name: 'Flat roof flush, 0° (membrane / glued)', type: 'parallel', faces: ['flat_roof'], tilt: 0, standoff: 0.03, colGap: 0.02, rowGap: 0.02, orient: 'landscape', modulesHigh: 1, edgeGap: 0.5, u0: 16, u1: 2.0 },
 ];
 export const INVERTERS = [
   { id: 'sg-10rt', maker: 'Sungrow', name: 'SG10RT', pac: 10000, etaEu: 98.1 },

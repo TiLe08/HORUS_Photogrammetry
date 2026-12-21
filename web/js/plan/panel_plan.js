@@ -93,6 +93,8 @@ addStrings({
   lib_delete: ['Delete from library', 'Aus Bibliothek löschen'],
   type_parallel: ['Parallel to the surface', 'Parallel zur Fläche'], type_south: ['Tilted, one direction', 'Aufgeständert, eine Richtung'], type_eastwest: ['Tilted, east/west pairs', 'Aufgeständert, Ost/West-Paare'],
   pl_next: ['Continue: simulation', 'Weiter: Simulation'],
+  pl_for_new: ['For new arrays (fill / draw). To change an existing array, click it.', 'Für neue Felder (belegen / zeichnen). Ein vorhandenes Feld anklicken, um es zu ändern.'],
+  pl_mount_other: ['Meant for other surfaces', 'Für andere Flächen gedacht'], pl_mount_rows: ['{n} rows per table', '{n} Reihen je Tisch'],
 });
 
 function switchTab(ctx, key) {
@@ -132,12 +134,19 @@ export function init(ctx) {
 export function unmount(ctx) { ctx.overlays.length = 0; }
 
 // ---------- formations ----------
+// surface class whose default mounting system applies (a nearly flat "pitched roof" counts as flat roof and vice versa)
+function mountClass(S) {
+  if (S.cls === 'roof' && S.tilt < 7) return 'flat_roof';
+  if (S.cls === 'flat_roof' && S.tilt >= 7) return 'roof';
+  return S.cls;
+}
 function defaultMountFor(ctx, S) {
-  const P = ctx.store.plan;
-  let id = P.defaults.mount[S.cls] || 'gen-parallel';
-  if (S.cls === 'roof' && S.tilt < 7) id = P.defaults.mount.flat_roof;
-  if (S.cls === 'flat_roof' && S.tilt >= 7) id = P.defaults.mount.roof;
-  return id;
+  return ctx.store.plan.defaults.mount[mountClass(S)] || 'gen-parallel';
+}
+// facing azimuth (grid deg) of tilted tables: east/west pairs run north-south, others face south unless the mount says otherwise
+function facingFor(ctx, S, mount) {
+  const want = mount.azimuth ?? (mount.type === 'eastwest' ? 90 : 180);
+  return Math.round(edgeAzimuth(S, want - ctx.conv) * 10) / 10;
 }
 // row direction for tilted tables: perpendicular to the longest edge, the side closest to the wanted azimuth (grid deg)
 function edgeAzimuth(S, want) { return azimuthFromEdge(longestEdgeAngle(S.outline.map(p => [p[0], p[1]])), want); }
@@ -157,7 +166,7 @@ function angleFromEdge(S, ang, at, ref = 0) {
 function alignToDir(ctx, S, x, ang, at) {
   const m = ctx.store.mount(x.mount);
   if (m.type === 'parallel') x.angle = angleFromEdge(S, ang, at, S.tilt < 7 ? (x.angle || 0) : 0);
-  else x.azimuth = Math.round(azimuthFromEdge(ang, x.azimuth ?? (m.type === 'eastwest' ? 90 - ctx.conv : 180 - ctx.conv)) * 10) / 10;
+  else x.azimuth = Math.round(azimuthFromEdge(ang, x.azimuth ?? ((m.azimuth ?? (m.type === 'eastwest' ? 90 : 180)) - ctx.conv)) * 10) / 10;
   delete x.anchor; delete x.shift;
   reopt(ctx, x);
 }
@@ -173,8 +182,7 @@ export function newFormation(ctx, S, zone, edgeAng = null, at = null) {
   const f = { id: uid('f'), name: 'F' + (P.formations.reduce((m, x) => Math.max(m, +(x.name || '').replace(/\D/g, '') || 0), 0) + 1), surface: S.id, module: P.defaults.module, mount: mount.id, removed: [], angle: 0 };
   if (zone) f.zones = [zone];
   if (mount.type === 'parallel') { if (S.tilt < 7) f.angle = Math.round(longestEdgeAngle(S.st) * R2D * 10) / 10; }
-  else if (mount.type === 'south') f.azimuth = Math.round(edgeAzimuth(S, 180 - ctx.conv) * 10) / 10;
-  else f.azimuth = Math.round(edgeAzimuth(S, 90 - ctx.conv) * 10) / 10;
+  else f.azimuth = facingFor(ctx, S, mount);
   if (edgeAng !== null) return alignToDir(ctx, S, f, edgeAng, at), f;   // rows follow the drawn frame
   reopt(ctx, f);
   return f;
@@ -311,11 +319,24 @@ function moduleOptions(ctx) {
   for (const m of ctx.store.modules()) (groups[m.maker] = groups[m.maker] || []).push(m);
   return Object.entries(groups).flatMap(([k, ms]) => ms.map(m => ({ value: m.id, label: `${k}: ${m.name} (${m.pstc} W)` })));
 }
+// mounting systems grouped by type (parallel, one direction, east/west); systems not meant for the surface come last
+const MOUNT_TYPES = ['eastwest', 'south', 'parallel'];
+const mountFits = (m, cls) => !cls || !m.faces || m.faces.includes(cls) || (cls === 'roof' && m.faces.includes('flat_roof'));
 function mountOptions(ctx, cls) {
-  const all = ctx.store.mounts();
-  const fits = all.filter(m => !cls || !m.faces || m.faces.includes(cls) || (cls === 'roof' && m.faces.includes('flat_roof')));
-  const rest = all.filter(m => !fits.includes(m));
-  return [...fits, ...rest].map(m => ({ value: m.id, label: `${m.maker}: ${m.name}${fits.includes(m) ? '' : ' ⚠'}` }));
+  const all = ctx.store.mounts(), byName = (a, b) => (a.maker + a.name).localeCompare(b.maker + b.name);
+  const fits = all.filter(m => mountFits(m, cls)), rest = all.filter(m => !fits.includes(m)).sort(byName);
+  const types = cls === 'roof' || cls === 'facade' ? ['parallel', 'south', 'eastwest'] : MOUNT_TYPES;
+  return [
+    ...types.flatMap(ty => fits.filter(m => (MOUNT_TYPES.includes(m.type) ? m.type : 'parallel') === ty).sort(byName)
+      .map(m => ({ value: m.id, label: `${m.maker}: ${m.name}`, group: t('type_' + ty) }))),
+    ...rest.map(m => ({ value: m.id, label: `⚠ ${m.maker}: ${m.name}`, group: t('pl_mount_other') })),
+  ];
+}
+// one-line summary of a mounting system under its selector
+function mountSummary(m) {
+  const bits = [t('type_' + m.type), m.type !== 'parallel' ? `${fmt(m.tilt, 0)}°` : null, t(m.orient === 'landscape' ? 'landscape' : 'portrait'),
+    (m.modulesHigh || 1) > 1 ? t('pl_mount_rows', '', { n: m.modulesHigh }) : null];
+  return el('div.dim', { style: { fontSize: '11px', marginTop: '-2px' } }, bits.filter(Boolean).join(' · '));
 }
 
 function formationCard(ctx, f) {
@@ -333,9 +354,15 @@ function formationCard(ctx, f) {
   const removed = (f.removed || []).length;
   const fields = [
     field(t('name'), o, 'name', { text: true, onchange: set('name') }),
-    field(t('pl_module'), o, 'module', { options: moduleOptions(ctx), onchange: set('module') }),
-    field(t('pl_mount'), o, 'mount', { options: mountOptions(ctx, S.cls), onchange: (v) => updF(ctx, f, x => { x.mount = v; for (const k of ['tilt', 'rowGap', 'colGap', 'edgeGap', 'orient', 'modulesHigh', 'standoff', 'ridgeGap']) delete x[k]; const m2 = store.mount(v); if (m2.type !== 'parallel' && x.azimuth === undefined) x.azimuth = m2.type === 'eastwest' ? 90 : 180; delete x.anchor; reopt(ctx, x); }, 'mount') }),
-    mount.faces && !mount.faces.includes(S.cls) ? el('div.warn', { style: { fontSize: '11px' } }, '⚠ ' + t('pl_mount_mismatch')) : null,
+    field(t('pl_module'), o, 'module', { wide: true, options: moduleOptions(ctx), onchange: set('module') }),
+    field(t('pl_mount'), o, 'mount', { wide: true, options: mountOptions(ctx, mountClass(S)), onchange: (v) => updF(ctx, f, x => {
+      x.mount = v; for (const k of ['tilt', 'rowGap', 'colGap', 'edgeGap', 'orient', 'modulesHigh', 'standoff', 'ridgeGap']) delete x[k];
+      const m2 = store.mount(v);
+      // new facing when the kind of table changes (east/west pairs <-> one direction) or the system has its own facing (vertical east/west)
+      if (m2.type !== 'parallel' && (x.azimuth === undefined || m2.type !== mount.type || m2.azimuth !== undefined)) x.azimuth = facingFor(ctx, S, m2);
+      delete x.anchor; reopt(ctx, x); }, 'mount') }),
+    mountSummary(mount),
+    !mountFits(mount, mountClass(S)) ? el('div.warn', { style: { fontSize: '11px' } }, '⚠ ' + t('pl_mount_mismatch')) : null,
     field(t('pl_orient'), o, 'orient', { options: [{ value: 'portrait', label: t('portrait') }, { value: 'landscape', label: t('landscape') }], onchange: set('orient') }),
     tilted ? field(t('pl_tilt'), o, 'tilt', { unit: '°', step: 1, min: 0, max: 60, onchange: set('tilt', Number) }) : null,
     tilted ? field(t('pl_az'), o, 'azTrue', { unit: '°', step: 1, title: 'N=0°, E=90°, S=180°, W=270°', onchange: (v) => updF(ctx, f, x => { x.azimuth = ((+v - ctx.conv) % 360 + 360) % 360; delete x.anchor; reopt(ctx, x); }, 'azimuth') })
@@ -375,6 +402,33 @@ function formationCard(ctx, f) {
       el('button.btn.small', { onclick: () => saveMountPreset(ctx, f, L) }, '★ ' + t('pl_save_mount')),
       el('button.btn.small.danger', { onclick: () => { store.commit(P => { P.formations = P.formations.filter(x => x.id !== f.id); }, 'delete array'); ctx.select(null); } }, '🗑 ' + t('pl_delete_f'))),
     el('div.dim', { style: { fontSize: '11px' } }, t('pl_del_hint')));
+}
+
+// Module and mounting system used for new arrays: one mounting selector per kind of surface in the project
+// (the selected surface or array first), so the choice is visible before anything is filled.
+function newArrayDefaults(ctx, sel) {
+  const { store } = ctx, P = store.plan;
+  const selS = ctx.sel?.kind === 'surface' ? sel : ctx.sel?.kind === 'formation' && sel ? store.surface(sel.surface) : null;
+  const order = ['roof', 'flat_roof', 'field', 'paved', 'facade'];
+  // walls of planned buildings are facades too, but only list facades when there is a real facade surface
+  const present = new Set(store.surfaces(ctx.conv).filter(S => S.cls !== 'other' && S.kind !== 'glazing' && S.kind !== 'wall').map(mountClass));
+  let classes = order.filter(c => present.has(c));
+  if (selS) classes = [mountClass(selS), ...classes.filter(c => c !== mountClass(selS))];
+  if (!classes.length) classes = ['roof', 'flat_roof'];
+  const def = { module: P.defaults.module };
+  const box = el('div.card.col', { style: { gap: '6px' } },
+    el('div.dim', { style: { fontSize: '11px' } }, t('pl_for_new')),
+    field(t('pl_module'), def, 'module', { wide: true, options: moduleOptions(ctx), onchange: v => store.commit(Q => { Q.defaults.module = v; }, 'default module') }));
+  for (const c of classes) {
+    const o = { mount: P.defaults.mount[c] || 'gen-parallel' };
+    box.append(field(t('pl_mount') + ' · ' + t('cls_' + c), o, 'mount', { wide: true, options: mountOptions(ctx, c),
+      onchange: v => store.commit(Q => { Q.defaults.mount = Object.assign({}, Q.defaults.mount, { [c]: v }); }, 'default mounting system') }),
+      mountSummary(store.mount(o.mount)));
+  }
+  box.append(el('div.row.wrap', { style: { gap: '4px' } },
+    el('button.btn.small', { onclick: () => editModule(ctx, store.module(P.defaults.module)).then(m => m && store.commit(Q => { Q.defaults.module = m.id; }, 'module')) }, '＋ ' + t('pl_new_module')),
+    el('button.btn.small', { onclick: () => editMount(ctx, sel && ctx.sel.kind === 'formation' ? store.mount(sel.mount) : store.mount(P.defaults.mount[classes[0]])) }, '＋ ' + t('pl_new_mount'))));
+  return box;
 }
 
 // ---------- library (custom modules and mounting systems) ----------
@@ -751,15 +805,11 @@ export function render(ctx, side) {
   const sel = ctx.selected();
 
   if (tab === 'modules') {
-    const def = { module: P.defaults.module };
-    side.append(field(t('pl_module'), def, 'module', { options: moduleOptions(ctx), onchange: v => store.commit(Q => { Q.defaults.module = v; }, 'default module') }),
-      el('div.row.wrap', { style: { gap: '4px' } },
-        el('button.btn.small', { onclick: () => editModule(ctx, store.module(P.defaults.module)).then(m => m && store.commit(Q => { Q.defaults.module = m.id; }, 'module')) }, '＋ ' + t('pl_new_module')),
-        el('button.btn.small', { onclick: () => editMount(ctx, sel && ctx.sel.kind === 'formation' ? store.mount(sel.mount) : null) }, '＋ ' + t('pl_new_mount'))));
+    side.append(newArrayDefaults(ctx, sel));
     const surfSel = ctx.sel?.kind === 'surface' ? sel : null;
     side.append(el('div.col', {},
       el('button.btn' + (surfSel ? '.primary' : ''), { disabled: !surfSel, onclick: () => fillSurface(ctx, surfSel), title: t('pl_fill_hint') }, '▦ ' + t('pl_fill_sel') + (surfSel ? ` (${surfSel.name})` : '')),
-      el('div.row', { style: { gap: '4px' } },
+      el('div.row.wrap', { style: { gap: '4px' } },
         el('button.btn.grow', { onclick: () => drawArea(ctx, 'box'), title: t('hint_box') }, '⬚ ' + t('pl_fill_box')),
         el('button.btn.grow', { onclick: () => drawArea(ctx, 'poly'), title: t('hint_poly') }, '⬠ ' + t('pl_fill_poly'))),
       el('button.btn', { onclick: () => fillAll(ctx) }, '⚡ ' + t('pl_fill_all')),

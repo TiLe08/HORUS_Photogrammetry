@@ -82,7 +82,16 @@ export function field(label, obj, key, opts = {}) {
   let input;
   const fire = () => opts.onchange && opts.onchange(obj[key]);
   if (opts.options) {
-    input = el('select', {}, ...opts.options.map(o => el('option', { value: o.value, selected: String(obj[key]) === String(o.value) }, o.label)));
+    // options may carry a group: consecutive options of one group are shown under an <optgroup> heading
+    const opt = o => el('option', { value: o.value, selected: String(obj[key]) === String(o.value) }, o.label);
+    const kids = [];
+    for (const o of opts.options) {
+      if (!o.group) { kids.push(opt(o)); continue; }
+      let g = kids[kids.length - 1];
+      if (!g || g.tagName !== 'OPTGROUP' || g.label !== o.group) { g = el('optgroup', { label: o.group }); kids.push(g); }
+      g.append(opt(o));
+    }
+    input = el('select', {}, ...kids);
     input.onchange = () => { obj[key] = opts.number ? +input.value : input.value; fire(); };
   } else if (opts.check) {
     input = el('input', { type: 'checkbox', checked: !!obj[key] });
@@ -92,6 +101,7 @@ export function field(label, obj, key, opts = {}) {
     input.onchange = () => { obj[key] = opts.text ? input.value : (input.value === '' ? null : +input.value); fire(); };
   }
   if (opts.title) input.title = opts.title;
-  return el('label.field', {}, el('span', { title: opts.title || '' }, label + (opts.unit ? ` [${opts.unit}]` : '')), input);
+  // wide: label above a full-width input (for long names such as modules and mounting systems)
+  return el('label.field' + (opts.wide ? '.wide' : ''), {}, el('span', { title: opts.title || '' }, label + (opts.unit ? ` [${opts.unit}]` : '')), input);
 }
 export function download(url, name) { const a = el('a', { href: url, download: name || '' }); document.body.append(a); a.click(); a.remove(); }

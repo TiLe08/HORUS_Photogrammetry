@@ -1,8 +1,8 @@
 # HORUS – Photogrammetry & PV planning
 
 HORUS turns drone photos into an accurate, scaled, textured and georeferenced 3D model and plans
-photovoltaic systems on it: automatic roof / facade / field detection, module layout with K2 Systems,
-T.Werk and generic mounting systems, new buildings with any roof type, blueprint overlays, ray-traced
+photovoltaic systems on it: automatic roof / facade / field detection, module layout with 47 mounting
+systems (K2, Schletter, IBC Solar, Renusol, novotegra, Van der Valk, Esdec, T.Werk, voestalpine, generic), new buildings with any roof type, blueprint overlays, ray-traced
 shading and yield simulation with real weather data, PDF reports in German or English, and a combined
 3D model that PV\*SOL can import.
 
@@ -73,7 +73,8 @@ project area. Nothing is removed automatically; tick the groups to exclude.
    follow the roof edges, not the map), auto-fill all suitable surfaces; align rows to any clicked roof
    edge; gaps of adjustable width every x modules and every y rows; move, rotate (Q/E), split, combine
    arrays, remove single modules (Del); mounting presets
-   (K2, T.Werk, generic, your own); modules (Trina, Jinko, JA, LONGi, Aiko, your own); new buildings
+   (17 east/west, tilted south, ground, carport, vertical bifacial, parallel and in-roof; your own), chosen
+   per roof type before filling; modules (Trina, Jinko, JA, LONGi, Aiko, your own); new buildings
    (flat, mono-pitch, gable, hip, pyramid, saw-tooth, stackable) textured from the orthophoto or a
    blueprint; blueprints (PDF/images) aligned with reference points.
 5. **Simulation** – PVGIS typical year or Open-Meteo real year, far horizon, ray-traced near
