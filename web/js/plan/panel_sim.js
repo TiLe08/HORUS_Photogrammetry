@@ -2,7 +2,7 @@
 import { t, addStrings, lang } from '../i18n.js';
 import { el, toast, errToast, fmt, field } from '../ui.js';
 import { get, put } from '../api.js';
-import { simulate, cancelSimulation, planSignature, sunPos, sunVec } from './sim.js';
+import { simulate, cancelSimulation, planSignature, sunPos, sunVec, yearShadingMap, mapSignature } from './sim.js';
 
 addStrings({
   si_title: ['Simulation', 'Simulation'], si_weather: ['Weather data', 'Wetterdaten'],
@@ -21,7 +21,7 @@ addStrings({
   si_pr: ['Performance ratio', 'Performance Ratio'], si_shading: ['Shading loss', 'Verschattungsverlust'], si_monthly: ['Monthly yield', 'Monatlicher Ertrag'],
   si_losses_t: ['Energy flow', 'Energiefluss'], si_per_f: ['Per array', 'Pro Modulfeld'], si_heat: ['Colour modules by', 'Module einfärben nach'],
   heat_off: ['Off', 'Aus'], heat_irr: ['Irradiation incl. shading', 'Einstrahlung inkl. Verschattung'], heat_shade: ['Shading loss', 'Verschattungsverlust'],
-  si_sun: ['Sun and shadow study (3D)', 'Sonnen- und Schattenstudie (3D)'], si_date: ['Date', 'Datum'], si_time: ['Time (UTC + longitude)', 'Uhrzeit (Ortszeit)'],
+  si_sun: ['Sun and shadow study', 'Sonnen- und Schattenstudie'], si_date: ['Date', 'Datum'], si_time: ['Time (UTC + longitude)', 'Uhrzeit (Ortszeit)'],
   si_sun_now: ['Sun: azimuth {az}°, elevation {el}°', 'Sonne: Azimut {az}°, Höhe {el}°'], si_below: ['Sun below the horizon', 'Sonne unter dem Horizont'],
   si_need_modules: ['Plan modules first (step 4).', 'Zuerst Module planen (Schritt 4).'],
   si_weather_failed: ['Weather data could not be loaded. Check the internet connection, or use the offline estimate.', 'Wetterdaten konnten nicht geladen werden. Internetverbindung prüfen oder die Offline-Schätzung verwenden.'],
@@ -35,17 +35,30 @@ addStrings({
   loss_dc_system: ['Soiling, LID, mismatch, DC cabling', 'Verschmutzung, LID, Mismatch, DC-Kabel'], loss_inverter: ['Inverter efficiency', 'Wechselrichter-Wirkungsgrad'],
   loss_clipping: ['Inverter clipping', 'Wechselrichter-Abregelung'], loss_ac_system: ['AC cabling, availability', 'AC-Kabel, Verfügbarkeit'], loss_ac: ['Energy fed in (AC)', 'Eingespeiste Energie (AC)'],
   months_short: ['Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec', 'Jan,Feb,Mär,Apr,Mai,Jun,Jul,Aug,Sep,Okt,Nov,Dez'],
+  sun_mode: ['Show', 'Anzeigen'], sun_moment: ['One date and time', 'Ein Datum und eine Uhrzeit'], sun_year: ['Whole year (average)', 'Ganzes Jahr (Durchschnitt)'],
+  yr_hint: ['Colours show how much of a whole year’s sunlight each spot loses to shadows (chimneys, trees, neighbouring buildings, far horizon). Uses the weather data chosen below.', 'Die Farben zeigen, wie viel des Sonnenlichts eines ganzen Jahres jede Stelle durch Schatten verliert (Kamine, Bäume, Nachbargebäude, Fernhorizont). Nutzt die unten gewählten Wetterdaten.'],
+  yr_calc: ['Calculate yearly shading', 'Jahresverschattung berechnen'], yr_recalc: ['Recalculate', 'Neu berechnen'], yr_running: ['Calculating yearly shading…', 'Jahresverschattung wird berechnet…'],
+  yr_outdated: ['Surfaces, buildings, obstacles or weather settings changed since this map was calculated.', 'Flächen, Gebäude, Hindernisse oder Wettereinstellungen wurden seit der Berechnung geändert.'],
+  yr_show: ['Colour by', 'Einfärben nach'], yr_shade: ['Yearly shading loss', 'Jährlicher Verschattungsverlust'], yr_irr: ['Yearly irradiation incl. shading', 'Jahreseinstrahlung inkl. Verschattung'],
+  yr_info: ['{n} points every {d} m · {s} s', '{n} Punkte alle {d} m · {s} s'], yr_surface: ['Surface', 'Fläche'], yr_none: ['No surfaces yet. Detect or draw surfaces first (step 3).', 'Noch keine Flächen. Zuerst Flächen erkennen oder zeichnen (Schritt 3).'],
+  'err.no_surfaces': ['No surfaces yet. Detect or draw surfaces first.', 'Noch keine Flächen. Zuerst Flächen erkennen oder zeichnen.'],
   'err.no_modules': ['Plan modules first (step 4).', 'Zuerst Module planen (Schritt 4).'], 'err.no_location': ['The project has no location.', 'Das Projekt hat keinen Standort.'],
 });
 
 let running = null, heatMode = 'off';
-const sun = { doy: 172, hour: 12 };
+const sun = { doy: 172, hour: 12, mode: 'moment' };
+// yearly shading map: kept per project while the program runs (recalculating takes seconds to a minute)
+const yr = { maps: new Map(), busy: null, show: 'shade' };
 
 export async function init(ctx) {
   try { const r = await get(`/api/projects/${ctx.pid}/results`); ctx.results = r && r.summary ? r : null; } catch (e) { ctx.results = null; }
   applyHeat(ctx);
 }
-export function unmount(ctx) { ctx.heat = null; ctx.legendEl.hidden = true; if (running) { cancelSimulation(ctx); running = null; } }
+export function unmount(ctx) {
+  ctx.heat = null; ctx.shadeMap = null; ctx.legendEl.hidden = true;
+  if (running || yr.busy) { cancelSimulation(ctx); running = null; yr.busy = null; }
+  ctx.v3?.setShadeMap(null);
+}
 
 function ramp(v) {   // 0..1 -> blue..green..yellow..red
   const stops = [[0, [44, 62, 160]], [0.35, [40, 170, 160]], [0.65, [240, 210, 60]], [1, [230, 70, 50]]];
@@ -64,15 +77,75 @@ export function makeHeat(R, mode) {
 }
 function applyHeat(ctx) {
   const R = ctx.results;
-  if (!R || heatMode === 'off' || !R.modules) { ctx.heat = null; ctx.legendEl.hidden = true; ctx.redraw(); return; }
-  ctx.heat = makeHeat(R, heatMode);
-  const { lo, hi } = ctx.heat;
-  const unit = heatMode === 'irr' ? ' kWh/m²' : ' %';
+  ctx.heat = (!R || heatMode === 'off' || !R.modules) ? null : makeHeat(R, heatMode);
+  ctx.shadeMap = sun.mode === 'year' ? makeShadeMap(yr.maps.get(ctx.pid), yr.show) : null;
+  // legend: the yearly map when it is shown, else the module colours
+  const L = ctx.shadeMap ? { ...ctx.shadeMap, mode: yr.show, title: yr.show === 'irr' ? 'yr_irr' : 'yr_shade' } : ctx.heat ? { ...ctx.heat, mode: heatMode, title: heatMode === 'irr' ? 'heat_irr' : 'heat_shade' } : null;
+  if (!L) { ctx.legendEl.hidden = true; ctx.redraw(); return; }
+  const { lo, hi, mode } = L, irr = mode === 'irr';
+  const unit = irr ? ' kWh/m²' : ' %';
   ctx.legendEl.hidden = false; ctx.legendEl.innerHTML = '';
   const bar = el('div', { style: { width: '180px', height: '10px', borderRadius: '3px', background: `linear-gradient(90deg, ${[0, 0.35, 0.65, 1].map(x => ramp(x)).join(',')})` } });
-  ctx.legendEl.append(el('div', {}, t(heatMode === 'irr' ? 'heat_irr' : 'heat_shade')), bar,
-    el('div.row', { style: { justifyContent: 'space-between' } }, el('span', {}, fmt(heatMode === 'irr' ? lo : hi, heatMode === 'irr' ? 0 : 1) + unit), el('span', {}, fmt(heatMode === 'irr' ? hi : lo, heatMode === 'irr' ? 0 : 1) + unit)));
+  ctx.legendEl.append(el('div', {}, t(L.title)), bar,
+    el('div.row', { style: { justifyContent: 'space-between' } }, el('span', {}, fmt(irr ? lo : hi, irr ? 0 : 1) + unit), el('span', {}, fmt(irr ? hi : lo, irr ? 0 : 1) + unit)));
   ctx.redraw();
+}
+// colours for the yearly shading map (same scale direction as the module colours: warm = sunny)
+function makeShadeMap(M, mode) {
+  if (!M) return null;
+  const vals = M.cells.map(c => mode === 'irr' ? c.irr : c.shade * 100).sort((a, b) => a - b);
+  const q = (f) => vals[Math.min(vals.length - 1, Math.floor(vals.length * f))] ?? 0;
+  const lo = mode === 'irr' ? q(0.02) : 0, hi = mode === 'irr' ? q(0.98) : Math.max(10, Math.ceil(q(0.98) / 5) * 5);
+  const cache = new Map();
+  const rgb = (c) => {
+    let r = cache.get(c); if (r) return r;
+    const x = Math.min(1, Math.max(0, ((mode === 'irr' ? c.irr : c.shade * 100) - lo) / ((hi - lo) || 1)));
+    r = ramp(mode === 'irr' ? x : 1 - x).match(/\d+/g).map(Number); cache.set(c, r); return r;
+  };
+  return { cells: M.cells, rgb, lo, hi };
+}
+
+async function runYear(ctx) {
+  yr.busy = { p: 0 };
+  ctx.renderPanel();
+  try {
+    const M = await yearShadingMap(ctx, (p, s) => {
+      if (!yr.busy) return; yr.busy.p = p; yr.busy.stage = s;
+      const pe = ctx.side.querySelector('.yrprog'); if (pe) { pe.querySelector('i').style.width = p + '%'; pe.nextSibling.textContent = `${Math.round(p)}% · ${t('stage_' + s)}`; }
+    });
+    if (!yr.busy) return;
+    yr.maps.set(ctx.pid, M);
+    if (M.meta.horWarn) toast(t('si_horizon_failed'), 'err');
+    applyHeat(ctx);
+  } catch (e) {
+    if (String(e.message).startsWith('weather_failed')) toast(t('si_weather_failed'), 'err', 9000); else if (yr.busy) errToast(e);
+  }
+  yr.busy = null;
+  ctx.renderPanel();
+}
+
+function yearStudy(ctx) {
+  const box = el('div.col');
+  const M = yr.maps.get(ctx.pid);
+  box.append(el('div.dim', { style: { fontSize: '11px' } }, t('yr_hint')));
+  if (!ctx.store.surfaces(ctx.conv).length) { box.append(el('div.card.warn', { style: { fontSize: '12px' } }, t('yr_none'))); return box; }
+  if (yr.busy) {
+    box.append(el('div.card.col', {}, el('b', {}, t('yr_running')), el('div.pbar.yrprog', { style: { width: '100%' } }, el('i', { style: { width: yr.busy.p + '%' } })), el('span.dim', {}, `${Math.round(yr.busy.p)}%`),
+      el('button.btn.small', { onclick: () => { cancelSimulation(ctx); yr.busy = null; ctx.renderPanel(); } }, t('si_cancel'))));
+    return box;
+  }
+  if (!M) { box.append(el('button.btn', { onclick: () => runYear(ctx) }, '☀ ' + t('yr_calc'))); return box; }
+  if (M.sig !== mapSignature(ctx)) box.append(el('div.card.warn', { style: { fontSize: '12px' } }, '⚠ ' + t('yr_outdated')));
+  const hs = { m: yr.show };
+  box.append(field(t('yr_show'), hs, 'm', { options: [['shade', 'yr_shade'], ['irr', 'yr_irr']].map(([v, l]) => ({ value: v, label: t(l) })), onchange: v => { yr.show = v; applyHeat(ctx); } }));
+  const tb = el('table.t', {}, el('tr', {}, el('th', {}, t('yr_surface')), el('th', {}, 'm²'), el('th', {}, 'kWh/m²'), el('th', {}, t('si_shading'))));
+  for (const S of M.surfaces.slice().sort((a, b) => b.irr - a.irr)) {
+    tb.append(el('tr', { style: { cursor: S.id.startsWith('b:') ? '' : 'pointer' }, onclick: () => { if (!S.id.startsWith('b:')) ctx.select({ kind: 'surface', id: S.id }); } },
+      el('td', {}, S.name || '–'), el('td.mono', {}, fmt(S.area, 0)), el('td.mono', {}, fmt(S.irr, 0)), el('td.mono', {}, fmt(S.shade_pct, 1) + ' %')));
+  }
+  box.append(tb, el('div.row', {}, el('span.dim', { style: { fontSize: '11px' } }, `${M.weather.label} · ` + t('yr_info', '', { n: fmt(M.cells.length, 0), d: fmt(M.spacing, 2), s: fmt(M.meta.seconds, 0) })), el('span.grow'),
+    el('button.btn.small', { onclick: () => runYear(ctx) }, t('yr_recalc'))));
+  return box;
 }
 
 function chart(monthly) {
@@ -186,7 +259,13 @@ export function render(ctx, side) {
     field(t('si_dcw'), so, 'dcWiring', { unit: '%', step: 0.5, onchange: setSim('dcWiring') }),
     field(t('si_acw'), so, 'acWiring', { unit: '%', step: 0.5, onchange: setSim('acWiring') }),
     field(t('si_avail'), so, 'availability', { unit: '%', step: 0.5, onchange: setSim('availability') }));
-  side.append(el('h3', {}, t('si_sun')), sunStudy(ctx));
+  const sm = { m: sun.mode };
+  side.append(el('h3', {}, t('si_sun')),
+    field(t('sun_mode'), sm, 'm', { options: [['moment', 'sun_moment'], ['year', 'sun_year']].map(([v, l]) => ({ value: v, label: t(l) })), onchange: v => {
+      sun.mode = v; applyHeat(ctx); ctx.renderPanel();
+      if (v === 'year' && !yr.maps.get(ctx.pid) && !yr.busy && ctx.store.surfaces(ctx.conv).length) runYear(ctx);
+    } }),
+    sun.mode === 'year' ? yearStudy(ctx) : sunStudy(ctx));
   side.append(el('div.sp'), el('button.btn.primary', { onclick: () => ctx.app.go(ctx.pid, 'out') }, t('si_next') + ' →'));
 }
 function suggestInverter(store, kwp) {

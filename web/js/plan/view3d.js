@@ -24,7 +24,7 @@ export class PlanView3D {
     this.v = new Viewer3D(container, { logDepth: true });
     this.compass = compass(this.v, container, opts.convergence || 0);
     this.g = {};
-    for (const k of ['model', 'ground', 'surfaces', 'buildings', 'obstacles', 'modules', 'overlay']) { this.g[k] = new THREE.Group(); this.v.world.add(this.g[k]); }
+    for (const k of ['model', 'ground', 'surfaces', 'buildings', 'obstacles', 'modules', 'shademap', 'overlay']) { this.g[k] = new THREE.Group(); this.v.world.add(this.g[k]); }
     this.texCache = new Map();
     this.pickables = [];
   }
@@ -82,6 +82,31 @@ export class PlanView3D {
       mat.userData.baseOpacity = 1; mat.userData.alwaysTransparent = true;
       const m = new THREE.Mesh(geo, mat); m.userData.kind = 'surface'; m.userData.ids = d.ids; m.renderOrder = 2;
       this.g.surfaces.add(m);
+    }
+    this.v.requestRender();
+  }
+
+  // yearly shading map: coloured cells lying just above the surfaces (null removes it)
+  setShadeMap(cells, color) {   // color(cell) -> [r, g, b] 0..255
+    if (this._shadeCells === cells && this._shadeColor === color) return;
+    this._shadeCells = cells; this._shadeColor = color;
+    this._clear(this.g.shademap);
+    if (cells && cells.length) {
+      const pos = new Float32Array(cells.length * 18), col = new Float32Array(cells.length * 18);
+      let k = 0;
+      for (const c of cells) {
+        const rgb = color(c).map(x => x / 255), o = c.n.map(x => x * 0.08), [a, b, cc, d] = c.corners;
+        for (const p of [a, b, cc, a, cc, d]) {
+          pos[k] = p[0] + o[0]; pos[k + 1] = p[2] + o[2]; pos[k + 2] = -(p[1] + o[1]);
+          col[k] = rgb[0]; col[k + 1] = rgb[1]; col[k + 2] = rgb[2]; k += 3;
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+      const m = new THREE.Mesh(geo, mat); m.renderOrder = 3; m.userData.kind = 'shademap';
+      this.g.shademap.add(m);
     }
     this.v.requestRender();
   }

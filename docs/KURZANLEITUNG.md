@@ -61,7 +61,7 @@ Die Ebenen und Gebäude erscheinen auch in Schritt 4.
 ## 5. Simulation
 * Wetterdaten **PVGIS** (empfohlen) oder **Open-Meteo** (reales Jahr); Wechselrichter wählen.
 * **Simulation starten** → Jahresertrag, spez. Ertrag, PR, Verschattung, Monatswerte, Verlustkette,
-  Heatmap auf den Modulen. **Sonnenstudie** zeigt Schatten in 3D.
+  Heatmap auf den Modulen. **Sonnenstudie** zeigt Schatten in 3D für ein Datum und eine Uhrzeit, oder mit „Ganzes Jahr (Durchschnitt)“ die Jahresverschattung auf allen Flächen als Farbkarte (2D und 3D) samt Tabelle pro Fläche.
 
 ## 6. Bericht & Export
 * **PDF-Bericht** auf Deutsch oder Englisch (Firmenlogo unter ⚙ Einstellungen).
