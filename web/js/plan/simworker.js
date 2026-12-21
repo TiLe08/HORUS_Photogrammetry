@@ -139,7 +139,48 @@ self.onmessage = (ev) => {
   if (m.type === 'run') {
     try { self.postMessage({ type: 'result', res: run(m) }); } catch (e) { self.postMessage({ type: 'error', error: String(e && e.stack || e) }); }
   }
+  if (m.type === 'map') {
+    try { const res = yearMap(m); self.postMessage({ type: 'result', res }, [res.shade.buffer, res.irr.buffer]); } catch (e) { self.postMessage({ type: 'error', error: String(e && e.stack || e) }); }
+  }
 };
+
+/* Yearly shading map: for points on surfaces, the share of a whole year's irradiation that is lost to shadows.
+   m.pos / m.nrm: Float32Array(3n) points and their upward/outward normals.
+   m.sun: { dir: Float32Array(3k) sun directions of the year's sun-position bins, beam: Float64Array(k) beam
+   + circumsolar energy at normal incidence per bin [Wh/m²], blocked: Uint8Array(k) bins behind the far horizon },
+   m.diffuse: isotropic sky energy on a horizontal plane [Wh/m²], m.ground: GHI x albedo [Wh/m²].
+   Returns shade (0..1) and irr (kWh/m² per year incl. shading) per point. */
+function yearMap(m) {
+  const { pos, nrm, sun, opts } = m, n = pos.length / 3, K = sun.beam.length;
+  const sky = hemi(opts.skyRays || 64), off = opts.offset ?? 0.2;   // about module height: above the scan's surface noise
+  const shade = new Float32Array(n), irr = new Float32Array(n);
+  const hor = opts.horizon;
+  const horEl = (dx, dy) => { if (!hor) return -90; let a = Math.atan2(dx, dy) / D2R; a = ((Math.round(a) % 360) + 360) % 360; return hor[a]; };
+  for (let i = 0; i < n; i++) {
+    const nx = nrm[i * 3], ny = nrm[i * 3 + 1], nz = nrm[i * 3 + 2];
+    const ox = pos[i * 3] + nx * off, oy = pos[i * 3 + 1] + ny * off, oz = pos[i * 3 + 2] + nz * off;
+    let bNom = 0, bSh = 0;
+    for (let k = 0; k < K; k++) {
+      const dx = sun.dir[k * 3], dy = sun.dir[k * 3 + 1], dz = sun.dir[k * 3 + 2];
+      const c = nx * dx + ny * dy + nz * dz; if (c <= 0) continue;
+      const e = sun.beam[k] * c; bNom += e;
+      if (!sun.blocked[k] && !occluded(B, ox, oy, oz, dx, dy, dz)) bSh += e;
+    }
+    let wAll = 0, wVis = 0;
+    for (const d of sky) {
+      const w = nx * d[0] + ny * d[1] + nz * d[2]; if (w <= 0) continue;
+      wAll += w;
+      if (Math.asin(d[2]) / D2R > horEl(d[0], d[1]) && !occluded(B, ox, oy, oz, d[0], d[1], d[2], 2000)) wVis += w;
+    }
+    const svf = wAll ? wVis / wAll : 1, cb = Math.max(-1, Math.min(1, nz));
+    const dNom = m.diffuse * (1 + cb) / 2, gr = m.ground * (1 - cb) / 2;
+    const nom = bNom + dNom + gr, sh = bSh + dNom * svf + gr;
+    shade[i] = nom > 0 ? Math.max(0, 1 - sh / nom) : 0;
+    irr[i] = sh / 1000;
+    if ((i + 1) % 500 === 0) self.postMessage({ type: 'progress', done: 500 });
+  }
+  return { shade, irr };
+}
 
 function run(m) {
   const { mods, bins, hours, opts } = m;

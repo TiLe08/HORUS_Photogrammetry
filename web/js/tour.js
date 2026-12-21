@@ -38,7 +38,7 @@ const TOURS = {
   ],
   sim: () => [
     { sel: '.side .btn.primary', title: T('Simulate', 'Simulieren'), text: T('Uses real weather data for the site (PVGIS), ray-traced shading from the 3D model, buildings and module rows, and bypass-diode effects.', 'Nutzt echte Wetterdaten für den Standort (PVGIS), Verschattung per Raytracing aus 3D-Modell, Gebäuden und Modulreihen sowie den Effekt der Bypassdioden.') },
-    { sel: '.stage', title: T('Heatmap and sun study', 'Heatmap und Sonnenstudie'), text: T('After the run, modules are coloured by irradiation. The sun study shows shadows in 3D for any date and time.', 'Nach dem Lauf sind die Module nach Einstrahlung eingefärbt. Die Sonnenstudie zeigt Schatten in 3D für jedes Datum und jede Uhrzeit.') },
+    { sel: '.stage', title: T('Heatmap and sun study', 'Heatmap und Sonnenstudie'), text: T('After the run, modules are coloured by irradiation. The sun study shows shadows in 3D for any date and time, or the average shading of the whole year on every roof.', 'Nach dem Lauf sind die Module nach Einstrahlung eingefärbt. Die Sonnenstudie zeigt Schatten in 3D für jedes Datum und jede Uhrzeit oder die durchschnittliche Verschattung des ganzen Jahres auf allen Dächern.') },
   ],
   out: () => [
     { sel: '.side .btn.primary', title: T('PDF report', 'PDF-Bericht'), text: T('Choose German or English, add notes, create. Pictures of the plan, 3D view and irradiation are captured automatically.', 'Deutsch oder Englisch wählen, Anmerkungen ergänzen, erstellen. Bilder von Plan, 3D-Ansicht und Einstrahlung werden automatisch erzeugt.') },

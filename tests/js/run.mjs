@@ -92,4 +92,45 @@ ok('3D building picks preserve local XY and first elevation', () => {
   ctx.setTool(ctx.selectTool());
   assert.deepEqual(overlay, []);
 });
+
+// ---- yearly shading map ----
+const { surfaceCells, yearSunBins } = await import(P + 'yearmap.js');
+ok('yearly map grid covers the surface and skips holes and obstacles', () => {
+  const S = flat(10, 6), { cells, spacing } = surfaceCells([S], () => []);
+  assert.equal(spacing, 0.25);
+  assert.equal(cells.length, 40 * 24);
+  const H = prepSurface(Object.assign({}, S, { holes: [[[2, 2, 5], [4, 2, 5], [4, 4, 5], [2, 4, 5]]] }));
+  const withHole = surfaceCells([H], () => []).cells.length;
+  assert.equal(withHole, 40 * 24 - 64);
+  const st = H.st, ob = [{ st: [[st[0][0] + 6, st[0][1] + 1], [st[0][0] + 7, st[0][1] + 1], [st[0][0] + 7, st[0][1] + 2], [st[0][0] + 6, st[0][1] + 2]] }];
+  assert.equal(surfaceCells([H], () => ob).cells.length, withHole - 16);
+  // large sites get a coarser grid instead of too many points
+  const big = surfaceCells([flat(400, 300)], () => []);
+  assert.ok(big.cells.length <= 31000 && big.spacing > 1, `${big.cells.length} ${big.spacing}`);
+});
+ok('yearly sun bins keep the beam energy', () => {
+  const n = 4, H = { t: new Float64Array(n), ghi: Float32Array.from([500, 600, 0, 100]), dni: Float32Array.from([400, 500, 0, 0]), dhi: Float32Array.from([100, 100, 0, 100]),
+    F1: new Float32Array(n), sx: Float32Array.from([0, 0, 0, 0]), sy: Float32Array.from([-0.7, -0.7, 0, 0]), sz: Float32Array.from([0.714, 0.714, 0, 0]), bin: Int32Array.from([0, 0, -1, -1]) };
+  const B = yearSunBins(H, null);
+  assert.equal(B.sun.beam.length, 1);
+  assert.equal(B.sun.beam[0], 900);
+  assert.equal(B.diffuse, 300);
+  assert.equal(B.ghi, 1200);
+});
+// run the worker code in this process
+const msgs = [];
+{
+  globalThis.self = { postMessage: (m) => msgs.push(m) };
+  await import(P + 'simworker.js?map');
+  const wall = [-20, 0, 0, 20, 0, 0, 20, 0, 6, -20, 0, 0, 20, 0, 6, -20, 0, 6];   // east-west wall, 6 m high, at y = 0
+  self.onmessage({ data: { type: 'scene', tri: new Float32Array(wall) } });
+  const sunDir = [0, -Math.cos(40 * Math.PI / 180), Math.sin(40 * Math.PI / 180)];   // noon sun in the south, 40° high
+  self.onmessage({ data: { type: 'map', pos: Float32Array.from([0, 2, 0, 0, -2, 0]), nrm: Float32Array.from([0, 0, 1, 0, 0, 1]),
+    sun: { dir: Float32Array.from(sunDir), beam: Float64Array.from([1000]), blocked: new Uint8Array(1) }, diffuse: 0, ground: 0, opts: { skyRays: 16 } } });
+}
+ok('yearly map: a wall shades the ground north of it, not south of it', () => {
+  const r = msgs.find(m => m.type === 'result').res;
+  assert.ok(r.shade[0] > 0.99, 'north of the wall: ' + r.shade[0]);
+  assert.ok(r.shade[1] < 0.01, 'south of the wall: ' + r.shade[1]);
+});
 console.log(`${n} tests passed`);

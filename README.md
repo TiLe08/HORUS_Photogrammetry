@@ -76,7 +76,7 @@ project area. Nothing is removed automatically; tick the groups to exclude.
    blueprint; blueprints (PDF/images) aligned with reference points.
 5. **Simulation** – PVGIS typical year or Open-Meteo real year, far horizon, ray-traced near
    shading with bypass-diode model, Perez sky, temperature, inverters and clipping, heatmap,
-   sun/shadow study.
+   sun/shadow study for one date and time or as a yearly average shading map on every surface.
 6. **Report & export** – PDF report (DE/EN); 3D model as OBJ/GLB/PLY/STL with planned buildings
    (PV\*SOL preset: ≤ 500k vertices, one 4096 px JPEG texture, `.obj` + `.mtl` + `.jpg` in one
    folder); orthophoto / DSM / DTM as GeoTIFF or JPEG + world file; module layout as DXF, GeoJSON, CSV.

@@ -210,6 +210,22 @@ export async function mount(root, app, stepId, modelSection = null) {
       const isSel = ctx.sel?.kind === 'obstacle' && ctx.sel.id === o.id;
       pathPoly(g, v, xy); g.fillStyle = 'rgba(208,69,69,.45)'; g.fill(); g.strokeStyle = isSel ? '#ffd04a' : '#ff6b6b'; g.lineWidth = isSel ? 2 : 1; g.stroke();
     }
+    // yearly shading map (simulation step), cells grouped by colour so a large map still draws quickly
+    if (ctx.shadeMap) {
+      const groups = new Map();
+      for (const c of ctx.shadeMap.cells) {
+        if (Math.abs(c.n[2]) < 0.25) continue;   // facades are edge-on from above
+        const rgb = ctx.shadeMap.rgb(c), key = rgb.map(x => Math.round(x / 8) * 8).join(',');
+        let a = groups.get(key); if (!a) groups.set(key, a = []); a.push(c);
+      }
+      g.globalAlpha = 0.85;
+      for (const [key, list] of groups) {
+        g.beginPath();
+        for (const c of list) { c.corners.forEach((p, i) => { const [x, y] = v.w2s(p[0], p[1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); }
+        g.fillStyle = g.strokeStyle = `rgb(${key})`; g.lineWidth = 0.6; g.fill(); g.stroke();   // the thin stroke hides seams between cells
+      }
+      g.globalAlpha = 1;
+    }
     // modules
     if (L.modules.visible) {
       g.globalAlpha = L.modules.opacity;
@@ -316,6 +332,7 @@ export async function mount(root, app, stepId, modelSection = null) {
       v3.updateModules(ctx.allModules().map(m => ({ fid: m.fid, key: m.key, corners: m.corners, color: heat ? heat.color(m.fid, m.key) : null })), ctx.sel?.kind === 'formation' ? ctx.sel.id : null);
       for (const k of ['model', 'surfaces', 'buildings', 'modules']) v3.setLayer(k, L[k].visible, k === 'surfaces' ? undefined : L[k].opacity);
       v3.setLayer('ground', (L.ortho?.visible ?? true));
+      v3.setShadeMap(ctx.shadeMap?.cells || null, ctx.shadeMap?.rgb);
       ctx.after3D?.();
     }, now ? 0 : 120);
   }

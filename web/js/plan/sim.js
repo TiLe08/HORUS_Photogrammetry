@@ -2,6 +2,7 @@
 import { get } from '../api.js';
 import { buildingFaces } from './buildings.js';
 import { st2xyz, sub, add, mul } from './geom.js';
+import { surfaceCells, yearSunBins } from './yearmap.js';
 import { polyTris } from './view3d.js';
 
 const D2R = Math.PI / 180;
@@ -100,10 +101,12 @@ export function prepareHours(w, lat, lon, conv, hor) {
 }
 
 // all triangles that can cast shadows, in local coordinates
-export function sceneTriangles(ctx, mods) {
+// focus: points the scene must surround (default: the module corners); withModules: modules cast shadows too
+export function sceneTriangles(ctx, mods, { focus = null, withModules = true } = {}) {
   const parts = [];
   let bb = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const m of mods) for (const c of m.corners) { bb[0] = Math.min(bb[0], c[0]); bb[1] = Math.min(bb[1], c[1]); bb[2] = Math.max(bb[2], c[0]); bb[3] = Math.max(bb[3], c[1]); }
+  const grow = (c) => { bb[0] = Math.min(bb[0], c[0]); bb[1] = Math.min(bb[1], c[1]); bb[2] = Math.max(bb[2], c[0]); bb[3] = Math.max(bb[3], c[1]); };
+  if (focus) focus.forEach(grow); else for (const m of mods) m.corners.forEach(grow);
   const R = 250; bb = [bb[0] - R, bb[1] - R, bb[2] + R, bb[3] + R];
   // photogrammetry model
   const root = ctx.v3?.g.model;
@@ -133,7 +136,7 @@ export function sceneTriangles(ctx, mods) {
     try { extra.push(...polyTris(T, n)); } catch (e) { /* degenerate */ }
     for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], c = T[(i + 1) % P.length], d = T[i]; extra.push(...a, ...b, ...c, ...a, ...c, ...d); }
   }
-  for (const m of mods) { const [a, b, c, d] = m.corners; extra.push(...a, ...b, ...c, ...a, ...c, ...d); }
+  if (withModules) for (const m of mods) { const [a, b, c, d] = m.corners; extra.push(...a, ...b, ...c, ...a, ...c, ...d); }
   parts.push(new Float32Array(extra));
   const total = parts.reduce((s, p) => s + p.length, 0), tri = new Float32Array(total);
   let o = 0; for (const p of parts) { tri.set(p, o); o += p.length; }
@@ -276,4 +279,63 @@ function assemble(ctx, mods, outs, w, hours, so, meta) {
     monthly: Array.from(monthlyAC, x => x / 1000 * acFactor),
     formations: forms, losses, modules, meta,
   };
+}
+
+/* ---------------- yearly shading map ----------------
+   Instead of the shadow at one date and time, this shows for every spot on the roof (and other surfaces) how much
+   of the sunlight of a whole year is lost to shadows: the year's weather hours are grouped into sun-position bins,
+   each bin's beam energy is ray traced against the 3D scene and diffuse light is reduced by the visible sky. */
+
+export function mapSignature(ctx) {
+  const P = ctx.store.plan, so = P.sim;
+  const s = JSON.stringify([P.surfaces, P.buildings, P.obstacles.map(o => [o.surface, o.st, o.height]), so.source, so.year, so.farHorizon, so.albedo, P.layers?.model?.visible]);
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return String(h);
+}
+
+export async function yearShadingMap(ctx, onProgress = () => {}) {
+  const P = ctx.store.plan, so = P.sim, fr = ctx.project.frame || {};
+  const lat = fr.lat ?? ctx.project.location?.lat, lon = fr.lon ?? ctx.project.location?.lon;
+  if (lat == null) throw new Error('no_location');
+  const surfs = ctx.store.surfaces(ctx.conv).filter(S => !(S.planned && S.kind === 'wall'));   // walls of drawn buildings only clutter the map
+  const { cells, spacing } = surfaceCells(surfs, (sid) => ctx.store.obstaclesOf(sid));
+  if (!cells.length) throw new Error('no_surfaces');
+  onProgress(2, 'weather');
+  const w = await get(`/api/weather?lat=${lat}&lon=${lon}&source=${so.source}${so.year ? '&year=' + so.year : ''}`);
+  let profile = null, horWarn = null;
+  if (so.farHorizon) { try { profile = (await get(`/api/horizon?lat=${lat}&lon=${lon}`)).profile; } catch (e) { horWarn = 'horizon_failed'; } }
+  const hor = horizonGrid(profile, ctx.conv);
+  onProgress(8, 'sun');
+  const { hours } = prepareHours(w, lat, lon, ctx.conv, hor);
+  const { sun, diffuse, ghi } = yearSunBins(hours, hor);
+  onProgress(10, 'scene');
+  await ctx.ensure3D(); await ctx.modelReady;
+  const tri = sceneTriangles(ctx, ctx.allModules(), { focus: cells.map(c => c.p), withModules: false });
+  const n = cells.length;
+  const nW = Math.max(1, Math.min((navigator.hardwareConcurrency || 4) - 1, tri.length > 9e6 ? 3 : 6, Math.ceil(n / 400)));
+  const ranges = Array.from({ length: nW }, (_, k) => [Math.floor(n * k / nW), Math.floor(n * (k + 1) / nW)]);
+  let done = 0;
+  const t0 = performance.now();
+  const workers = ranges.map(() => new Worker(new URL('./simworker.js', import.meta.url)));
+  ctx._simWorkers = workers;
+  const outs = await Promise.all(workers.map((wk, k) => new Promise((resolve, reject) => {
+    const [a, b] = ranges[k], pos = new Float32Array((b - a) * 3), nrm = new Float32Array((b - a) * 3);
+    for (let i = a; i < b; i++) { pos.set(cells[i].p, (i - a) * 3); nrm.set(cells[i].n, (i - a) * 3); }
+    wk.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.type === 'built') wk.postMessage({ type: 'map', pos, nrm, sun, diffuse, ground: ghi * (so.albedo ?? 0.2), opts: { horizon: hor, skyRays: 64 } });
+      else if (m.type === 'progress') { done += m.done; onProgress(12 + 86 * Math.min(1, done / n), 'shading'); }
+      else if (m.type === 'result') { resolve(m.res); wk.terminate(); }
+      else if (m.type === 'error') { reject(new Error(m.error)); wk.terminate(); }
+    };
+    wk.onerror = (e) => { reject(new Error(e.message || 'worker failed')); wk.terminate(); };
+    wk.postMessage({ type: 'scene', tri: tri.slice() });
+  })));
+  ctx._simWorkers = null;
+  ranges.forEach(([a], k) => { const o = outs[k]; for (let i = 0; i < o.shade.length; i++) { cells[a + i].shade = o.shade[i]; cells[a + i].irr = o.irr[i]; } });
+  // per surface: area-weighted means (all cells have the same size)
+  const per = new Map();
+  for (const c of cells) { const s = per.get(c.sid) || { n: 0, shade: 0, irr: 0 }; s.n++; s.shade += c.shade; s.irr += c.irr; per.set(c.sid, s); }
+  const surfaces = [...per].map(([sid, s]) => { const S = ctx.store.surface(sid); return { id: sid, name: S?.name || sid, cls: S?.cls, area: s.n * spacing * spacing, shade_pct: s.shade / s.n * 100, irr: s.irr / s.n }; });
+  return { sig: mapSignature(ctx), cells, spacing, surfaces, weather: { label: w.label, ghi_kwh: ghi / 1000 }, meta: { horWarn, seconds: (performance.now() - t0) / 1000, bins: sun.beam.length, triangles: tri.length / 9 } };
 }
