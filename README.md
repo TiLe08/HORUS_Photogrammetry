@@ -83,6 +83,27 @@ project area. Nothing is removed automatically; tick the groups to exclude.
 
 Press **F1** on any screen for a guided tour of that screen.
 
+## Add a proposed building to a drone survey
+
+1. Open the processed model in step 2 and choose **Add buildings from blueprints**. This opens
+   **Layers** in step 4. Import a PDF page or an image and adjust its opacity.
+2. Choose **Align to 3D model**. Click a landmark on the drawing, then the same landmark on the
+   scan. Repeat for at least two widely separated points and press Enter. Use three or more
+   points to check the mean horizontal residual. Check an independent dimension before tracing.
+   Backspace removes the last point or pair. You can also align against the orthophoto in 2D.
+3. Choose **Trace and extrude a building**. Click the footprint corners, press Enter, then set the
+   eave height and roof. Hold Alt to bypass snapping. Use **Set base from 3D model** to pick bare
+   ground, or enter local Z in metres. The initial base uses terrain samples when available
+   and otherwise starts at zero. Check sloping ground in 3D. A blueprint can also be a roof texture.
+4. Choose **Export combined model** in Buildings. The shortcut selects the current scan, planned
+   buildings, uncropped terrain, and Y-up OBJ for PV*SOL. Choose modules and obstacles separately.
+   Preview the optimisation, then export. Extract the ZIP and keep the OBJ, MTL and JPEG together.
+   For the original terrain geometry use **Full resolution**. GLB, PLY and STL are also available.
+
+The combined mesh keeps the scan and proposed geometry in one coordinate system. It does not
+excavate terrain or remove existing structures. Edit the scan first if an existing structure
+will be demolished. The plan stays editable and exporting leaves the model history intact.
+
 ## PV*SOL model optimisation
 
 In step 6 the *PV*SOL* preset simplifies the model in zones: full detail within a few metres of the

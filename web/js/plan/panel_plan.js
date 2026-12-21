@@ -11,6 +11,16 @@ import { pathPoly } from './view2d.js';
 import { surfaceAt, obstacleTool, obstacleCard } from './panel_surfaces.js';
 
 addStrings({
+  bp_model: ['Align to 3D model', 'Am 3D-Modell ausrichten'],
+  bp_source: ['Pair {n} · Click a landmark on the blueprint. Enter applies two or more pairs.', 'Paar {n} · Punkt auf dem Plan wählen. Ab zwei Paaren mit Enter bestätigen.'],
+  bp_target: ['Click the same landmark on the 3D model. Backspace undoes, Esc cancels.', 'Denselben Punkt im 3D-Modell wählen. Rücktaste macht rückgängig, Esc bricht ab.'],
+  bp_invalid: ['Choose distinct reference points. Backspace removes the last pair.', 'Verschiedene Referenzpunkte wählen. Rücktaste entfernt das letzte Paar.'],
+  bp_trace: ['Trace and extrude a building', 'Gebäude nachzeichnen und extrudieren'],
+  pl_pick_base: ['Set base from 3D model', 'Grundhöhe aus 3D-Modell übernehmen'],
+  pl_pick_hint: ['Click bare ground at the intended foundation height. Esc cancels.', 'Freies Gelände auf der gewünschten Fundamenthöhe anklicken. Esc bricht ab.'],
+  pl_miss: ['Click the visible photogrammetry mesh.', 'Auf das sichtbare Photogrammetrie-Netz klicken.'],
+  pl_unset: ['No terrain height available. Pick the base on the 3D model or enter it in metres.', 'Keine Geländehöhe verfügbar. Grundhöhe im 3D-Modell wählen oder in Metern eingeben.'],
+  pl_combined: ['Export combined model', 'Kombiniertes Modell exportieren'],
   pl_modules: ['Modules', 'Module'], pl_buildings: ['Buildings', 'Gebäude'], pl_layers: ['Layers', 'Ebenen'],
   pl_fill_sel: ['Fill selected surface', 'Ausgewählte Fläche belegen'], pl_fill_area: ['Draw module area', 'Modulfeld zeichnen'],
   pl_fill_all: ['Fill all suitable surfaces', 'Alle geeigneten Flächen belegen'],
@@ -77,6 +87,11 @@ addStrings({
 
 let tab = 'modules';
 export function init(ctx) {
+  if (ctx.app.openLayers === ctx.pid) {
+    delete ctx.app.openLayers;
+    tab = 'layers';
+    ctx.mode = '2d';
+  }
   ctx.overlays.length = 0;
   ctx.overlays.push((g, v) => {   // labels of arrays
     if (v.scale < 2.5) return;
@@ -378,13 +393,14 @@ async function drawBuilding(ctx, mode, parentId) {
     const c = centroid(fp);
     let parent = parentId ? store.plan.buildings.find(b => b.id === parentId) : null;
     if (!parent) parent = store.plan.buildings.filter(b => pip(c[0], c[1], b.footprint)).sort((a, b) => topOf(b) - topOf(a))[0] || null;
-    let base = 0;
+    let base = null;
     if (parent) base = Math.max(topOf(parent), ...fp.map(q => roofHeightAt(parent, q)));
     else {
       try { const r = await post(`/api/projects/${ctx.pid}/heights`, { points: fp }); const v = (r.dtm || []).filter(x => x != null).sort((a, b) => a - b); if (v.length) base = v[v.length >> 1]; } catch (e) { /* no DTM */ }
     }
-    const b = Object.assign(defaultBuilding(fp, Math.round(base * 100) / 100), { id: uid('b'), name: 'G' + (store.plan.buildings.length + 1), parent: parent?.id || null });
-    if (!ctx.v2.rasters.length) b.texture = 'color';
+    if (base === null && ctx.hasModel) toast(t('pl_unset'), '', 8000);
+    const b = Object.assign(defaultBuilding(fp, base ?? 0), { id: uid('b'), name: 'G' + (store.plan.buildings.length + 1), parent: parent?.id || null });
+    if (ctx.hasModel || !ctx.v2.rasters.length) b.texture = 'color';
     if (parent) { b.height = 2.5; b.roof.type = 'flat'; }
     store.commit(P => P.buildings.push(b), 'building');
     ctx.select({ kind: 'building', id: b.id });
@@ -406,7 +422,18 @@ function buildingCard(ctx, b) {
   return el('div.card.col', {},
     el('b', {}, b.name),
     field(t('name'), o, 'name', { text: true, onchange: v => upd(x => { x.name = v; }, 'name') }),
-    field(t('pl_base'), o, 'base', { unit: 'm', step: 0.1, onchange: setBase }),
+    field(t('pl_base'), o, 'base', { unit: 'm', step: 0.001, onchange: setBase }),
+    ctx.hasModel && !b.parent ? el('button.btn.small', { onclick: () => {
+      ctx.setTool({
+        name: 'pick-base', hint: t('pl_pick_hint'),
+        pickModel(point) {
+          if (!point) return toast(t('pl_miss'));
+          ctx.setTool(ctx.selectTool());
+          if (store.plan.buildings.some(x => x.id === b.id)) setBase(Math.round(point[2] * 1000) / 1000);
+        },
+      });
+      ctx.setMode('3d');
+    } }, t('pl_pick_base')) : null,
     field(t('pl_height'), o, 'height', { unit: 'm', step: 0.1, onchange: setHeight }),
     field(t('pl_roof'), o, 'type', { options: ROOF_TYPES.map(r => ({ value: r, label: t('roof_' + r) })), onchange: v => upd(x => { x.roof.type = v; if (v === 'shed' && x.roof.pitch > 35) x.roof.pitch = 25; }, 'roof') }),
     rt !== 'flat' ? field(t('pl_pitch'), o, 'pitch', { unit: '°', step: 1, min: 0, max: 75, onchange: v => upd(x => { x.roof.pitch = Math.min(75, Math.max(0, +v)); }, 'pitch') }) : null,
@@ -455,6 +482,7 @@ function deleteBuilding(ctx, b) {
 
 // ---------- blueprints ----------
 async function addBlueprint(ctx) {
+  await ctx.setMode('2d');  // the hidden 2D canvas has zero width in 3D
   const inp = el('input', { type: 'file', accept: '.pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp' });
   const page = { p: 1 };
   const r = await modal(t('bp_add'), el('div.col', {}, inp, field(t('bp_page'), page, 'p', { step: 1, min: 1 })), [{ label: t('cancel'), value: null }, { label: t('ok'), primary: true, value: true }]);
@@ -485,27 +513,43 @@ export function fitBlueprint(pairs) {
   const res = pairs.reduce((m, q) => m + dist2(bpW(tf, q.px[0], q.px[1]), q.w), 0) / n;
   return { tf, residual: res };
 }
-function alignTool(ctx, bp) {
+function alignTool(ctx, bp, model = false) {
   ctx.setMode('2d');
   const pairs = []; let pending = null;
-  const hint = () => t('bp_align_hint', '', { n: pairs.length + 1 });
+  const hint = () => t(model ? (pending ? 'bp_target' : 'bp_source') : 'bp_align_hint', '', { n: pairs.length + 1 });
+  function refresh() {
+    ctx.hint(hint() + (!pending && pairs.length >= 2 ? ' ✓ Enter' : ''));
+    if (model) ctx.setMode(pending ? '3d' : '2d');
+    ctx.v2.request();
+  }
   const apply = () => {
-    if (pairs.length < 2) return;
+    if (pending || pairs.length < 2) return;
     const { tf, residual } = fitBlueprint(pairs);
+    if (!Number.isFinite(residual) || !(tf.scale > 0)) return toast(t('bp_invalid'), 'err');
+    if (!ctx.store.plan.blueprints.some(x => x.id === bp.id)) return ctx.setTool(ctx.selectTool());
     ctx.store.commit(P => { const b = P.blueprints.find(x => x.id === bp.id); b.tf = tf; }, 'align blueprint');
     toast(t('bp_aligned', '', { r: fmt(residual, 2) }), 'ok');
     ctx.setTool(ctx.selectTool());
   };
   ctx.setTool({
     name: 'align', hint: hint(),
+    pickModel: model ? point => {
+      if (!pending) return ctx.setMode('2d');
+      if (!point) return toast(t('pl_miss'));
+      pairs.push({ ...pending, w: point.slice(0, 2) });
+      pending = null;
+      refresh();
+    } : null,
     down(p, e) {
       if (e.button !== 0) return;
       const cur = ctx.store.plan.blueprints.find(x => x.id === bp.id);
+      if (!cur) return ctx.setTool(ctx.selectTool());
+      if (model && pending) return ctx.setMode('3d');
       if (!pending) pending = { px: bpP(cur.tf, p[0], p[1]), w0: p };
       else { pairs.push({ px: pending.px, w: p, w0: pending.w0 }); pending = null; }
-      ctx.hint(hint() + (pairs.length >= 2 ? ' ✓ Enter' : '')); ctx.v2.request();
+      refresh();
     },
-    key(e) { if (e.key === 'Enter') { apply(); return true; } if (e.key === 'Backspace') { if (pending) pending = null; else pairs.pop(); ctx.v2.request(); return true; } return false; },
+    key(e) { if (e.key === 'Enter') { apply(); return true; } if (e.key === 'Backspace') { if (pending) pending = null; else pairs.pop(); refresh(); return true; } return false; },
     draw(g, v) {
       const dot = (q, col, label) => { const [x, y] = v.w2s(q[0], q[1]); g.fillStyle = col; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.strokeStyle = '#000'; g.stroke(); g.fillStyle = '#fff'; g.font = 'bold 12px sans-serif'; g.fillText(label, x + 7, y - 7); };
       pairs.forEach((q, i) => { pathPoly(g, v, [q.w0, q.w], false); g.strokeStyle = '#ffd04a'; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); dot(q.w0, '#ff6b6b', 'P' + (i + 1)); dot(q.w, '#43c47f', 'P' + (i + 1)); });
@@ -554,6 +598,12 @@ function blueprintCard(ctx, bp) {
   return el('div.card.col', {},
     el('b', {}, '📐 ' + (bp.name || bp.id)),
     el('button.btn.primary.small', { onclick: () => alignTool(ctx, bp) }, '⌖ ' + t('bp_align')),
+    ctx.hasModel ? el('button.btn.small', { onclick: () => alignTool(ctx, bp, true) }, t('bp_model')) : null,
+    el('button.btn.small.primary', { onclick: () => {
+      tab = 'buildings';
+      ctx.select(null);
+      drawBuilding(ctx, 'poly');
+    } }, t('bp_trace')),
     el('button.btn.small', { onclick: () => northTool(ctx, bp, !!o.grid) }, '🧭 ' + t('bp_north')),
     field(t('bp_north_grid'), o, 'grid', { check: true }),
     el('button.btn.small', { onclick: () => scaleLineTool(ctx, bp) }, '↔ ' + t('bp_scale_line')),
@@ -630,6 +680,10 @@ export function render(ctx, side) {
       el('b.grow', {}, b.name), el('span.dim', { style: { fontSize: '11px' } }, `${t('roof_' + b.roof.type)} · ${fmt(b.base + b.height, 1)} m`)));
     if (!P.buildings.length) list.append(el('div.dim', {}, t('pl_b_none')));
     side.append(el('h3', {}, t('pl_buildings')), list);
+    if (ctx.hasModel && P.buildings.length) side.append(el('button.btn.primary', { onclick: () => {
+      ctx.app.combineProject = ctx.pid;
+      ctx.app.go(ctx.pid, 'out');
+    } }, t('pl_combined') + ' →'));
   } else {
     side.append(el('h3', {}, t('pl_layers')));
     if (ctx.project.rasters?.ortho) side.append(layerRow(ctx, 'ortho', t('ly_raster')));

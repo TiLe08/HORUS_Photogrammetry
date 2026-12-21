@@ -54,4 +54,17 @@ ok('plane basis orthonormal', () => {
   const { u, v } = planeBasis([0.3, -0.4, 0.866]);
   assert.ok(Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) < 1e-9 && Math.abs(u[2]) < 1e-9);
 });
+// The panel registers translations at import time.
+globalThis.localStorage = { getItem: () => 'en' };
+const { fitBlueprint } = await import(P + 'panel_plan.js');
+ok('blueprint pixels align to local survey coordinates', () => {
+  const { tf, residual } = fitBlueprint([
+    { px: [0, 0], w: [12, -9] },
+    { px: [100, 0], w: [12, 1] },
+    { px: [0, 50], w: [17, -9] },
+  ]);
+  assert.ok(Math.abs(tf.scale - 0.1) < 1e-12 && Math.abs(tf.rot - 90) < 1e-12);
+  assert.ok(Math.abs(tf.tx - 12) < 1e-12 && Math.abs(tf.ty + 9) < 1e-12);
+  assert.ok(residual < 1e-12);
+});
 console.log(`${n} tests passed`);

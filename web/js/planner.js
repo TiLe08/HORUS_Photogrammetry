@@ -75,7 +75,7 @@ export async function mount(root, app, stepId) {
   // fit to AOI if known (rasters can be much larger)
   const fitHome = () => v2.fit(ctx.aoi.length > 2 ? bbox(ctx.aoi) : ctx.bounds(), 30);
   fitHome();
-  if (!v2.rasters.length) toast(t('no_background'), '', 6000);
+  if (!v2.rasters.length && !ctx.hasModel) toast(t('no_background'), '', 6000);
 
   // ---------- blueprints (images) ----------
   ctx.syncBlueprints = () => {
@@ -265,6 +265,10 @@ export async function mount(root, app, stepId) {
     ctx.v3.v.renderer.domElement.addEventListener('pointerdown', (e) => { ctx._p3 = [e.clientX, e.clientY]; });
     ctx.v3.v.renderer.domElement.addEventListener('pointerup', (e) => {
       if (!ctx._p3 || Math.hypot(e.clientX - ctx._p3[0], e.clientY - ctx._p3[1]) > 4 || e.button !== 0) return;
+      if (ctx.tool?.pickModel) {
+        ctx.tool.pickModel(ctx.v3.pickModel(e));
+        return;
+      }
       const h = ctx.v3.pick(e);
       if (ctx.tool?.pick3d) { ctx.tool.pick3d(h, e); return; }
       if (!h) { ctx.select(null); return; }

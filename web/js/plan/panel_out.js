@@ -11,6 +11,10 @@ import { planSignature, label } from './sim.js';
 import { makeHeat } from './panel_sim.js';
 
 addStrings({
+  out_combined: ['One mesh includes the current landscape and all planned buildings ({n}). Layer visibility only affects the view.', 'Ein Netz mit dem aktuellen Gelände und {n} geplanten Gebäuden. Ebenensichtbarkeit betrifft nur die Ansicht.'],
+  'err.invalid_building': ['A building could not be triangulated. Check its footprint and roof.', 'Gebäude konnte nicht trianguliert werden. Grundriss und Dach prüfen.'],
+  'err.pvsol_too_large': ['Combined mesh exceeds 500,000 vertices. Reduce the terrain budget or omit optional objects.', 'Kombiniertes Netz über 500.000 Punkten. Geländebudget reduzieren oder optionale Objekte weglassen.'],
+  'err.no_model': ['The selected photogrammetry model is unavailable.', 'Das gewählte Photogrammetrie-Modell ist nicht verfügbar.'],
   po_title: ['PV*SOL optimisation', 'PV*SOL-Optimierung'],
   po_hint: ['PV*SOL accepts at most 500,000 points, and its shading simulation gets slower with every triangle. HORUS keeps full detail near the PV area and simplifies the surroundings. Check the result with Preview.', 'PV*SOL nimmt höchstens 500.000 Punkte an, und die Verschattungssimulation wird mit jedem Dreieck langsamer. HORUS behält die volle Detailtiefe nahe der PV-Fläche und vereinfacht die Umgebung. Mit der Vorschau prüfen.'],
   po_budget: ['Size', 'Größe'], 'po_b.100000': ['Light: 100k points, fastest simulation', 'Leicht: 100k Punkte, schnellste Simulation'],
@@ -118,7 +122,7 @@ async function previewOpt(ctx, btn) {
   btn.disabled = true; const pr = el('span.dim', {}, ' …'); btn.after(pr);
   let r;
   try {
-    const job = await post(`/api/projects/${ctx.pid}/export/pvsol-preview`, Object.assign(exportBody(ctx), { extra: extraParts(ctx, mopt) }));
+    const job = await post(`/api/projects/${ctx.pid}/export/pvsol-preview`, exportBody(ctx));
     r = await waitJob(job, j => pr.textContent = ` ${Math.round(j.progress)}%`);
   } catch (e) { if (!e.cancelled) errToast(e); btn.disabled = false; pr.remove(); return; }
   btn.disabled = false; pr.remove();
@@ -152,7 +156,13 @@ let files = [];
 export async function init(ctx) {
   try { const r = await get(`/api/projects/${ctx.pid}/results`); ctx.results = r && r.summary ? r : null; } catch (e) { ctx.results = null; }
   await refreshFiles(ctx);
-  if (!ctx.hasModel) mopt.include_model = false;
+  mopt.include_model = ctx.hasModel;
+  mopt.buildings = true;
+  if (ctx.app.combineProject === ctx.pid) {
+    delete ctx.app.combineProject;
+    Object.assign(mopt, { format: 'obj', preset: 'pvsol', up: 'y', crop: false });
+    ctx.showCombined = true;
+  }
 }
 async function refreshFiles(ctx) { try { files = await get(`/api/projects/${ctx.pid}/exports`); } catch (e) { files = []; } }
 
@@ -166,7 +176,12 @@ export function extraParts(ctx, o) {
   const parts = [], P = ctx.store.plan;
   if (o.buildings) for (const b of P.buildings) {
     const roof = [], wall = [];
-    for (const fc of buildingFaces(b)) { try { (fc.kind === 'roof' ? roof : wall).push(...polyTris(fc.pts, fc.normal)); } catch (e) { /* degenerate */ } }
+    for (const fc of buildingFaces(b)) {
+      const tris = polyTris(fc.pts, fc.normal);
+      if (!tris.length || !tris.every(Number.isFinite)) throw new Error('invalid_building');
+      (fc.kind === 'roof' ? roof : wall).push(...tris);
+    }
+    if (!roof.length || !wall.length) throw new Error('invalid_building');
     if (roof.length) parts.push({ name: b.name + '_roof', positions: roof, texture: b.texture === 'color' ? 'color' : b.texture, color: b.color });
     if (wall.length) parts.push({ name: b.name + '_walls', positions: wall, texture: 'color', color: b.color });
   }
@@ -202,7 +217,8 @@ async function runJob(ctx, path, body, btn) {
 }
 
 async function exportModel(ctx, btn) {
-  const body = exportBody(ctx);
+  let body;
+  try { body = exportBody(ctx); } catch (e) { errToast(e); return; }
   if (!body.include_model && !body.extra.length) { toast(t('err.nothing_to_export'), 'err'); return; }
   await runJob(ctx, `/api/projects/${ctx.pid}/export/model`, body, btn);
 }
@@ -321,16 +337,23 @@ export function render(ctx, side) {
     rb);
   // 3D model
   const mb = el('button.btn', { onclick: () => exportModel(ctx, mb), 'data-role': 'export-model' }, '⬇ ' + t('out_export'));
-  side.append(el('h3', {}, t('out_model')),
+  const heading = el('h3', {}, t('out_model'));
+  side.append(heading,
+    mopt.include_model && mopt.buildings && ctx.store.plan.buildings.length > 0
+      ? el('div.card', {}, t('out_combined', '', { n: ctx.store.plan.buildings.length })) : null,
     field(t('out_format'), mopt, 'format', { options: [['obj', 'OBJ (PV*SOL, SketchUp)'], ['glb', 'GLB / glTF'], ['ply', 'PLY'], ['stl', 'STL']].map(([v, l]) => ({ value: v, label: l })), onchange: () => ctx.renderPanel() }),
     field(t('out_preset'), mopt, 'preset', { options: [{ value: 'pvsol', label: t('pre_pvsol') }, { value: 'full', label: t('pre_full') }], onchange: () => ctx.renderPanel() }),
-    ctx.hasModel ? field(t('out_incl_model'), mopt, 'include_model', { check: true }) : null,
-    field(t('out_incl_buildings'), mopt, 'buildings', { check: true }), field(t('out_incl_modules'), mopt, 'modules', { check: true }), field(t('out_incl_obstacles'), mopt, 'obstacles', { check: true }),
-    field(t('out_crop'), mopt, 'crop', { check: true }), mopt.crop ? field(t('out_crop_buffer'), mopt, 'crop_buffer', { unit: 'm' }) : null,
+    ctx.hasModel ? field(t('out_incl_model'), mopt, 'include_model', { check: true, onchange: () => ctx.renderPanel() }) : null,
+    field(t('out_incl_buildings'), mopt, 'buildings', { check: true, onchange: () => ctx.renderPanel() }), field(t('out_incl_modules'), mopt, 'modules', { check: true }), field(t('out_incl_obstacles'), mopt, 'obstacles', { check: true }),
+    field(t('out_crop'), mopt, 'crop', { check: true, onchange: () => ctx.renderPanel() }), mopt.crop ? field(t('out_crop_buffer'), mopt, 'crop_buffer', { unit: 'm' }) : null,
     ['obj', 'glb'].includes(mopt.format) ? field(t('out_tex'), mopt, 'texture_size', { options: [2048, 4096, 8192].map(v => ({ value: v, label: v + ' px' })), number: true }) : null,
     field(t('out_up'), mopt, 'up', { options: [{ value: 'y', label: 'Y (PV*SOL, glTF)' }, { value: 'z', label: 'Z (CAD)' }] }),
     mopt.preset === 'pvsol' && ctx.hasModel && mopt.include_model ? optimiseBox(ctx) : null,
     el('div.dim', { style: { fontSize: '11px' } }, t('out_pvsol_hint')), mb);
+  if (ctx.showCombined) {
+    ctx.showCombined = false;
+    requestAnimationFrame(() => heading.scrollIntoView({ block: 'start' }));
+  }
   // rasters
   const kinds = ['ortho', 'dsm', 'dtm', 'basemap'].filter(k => rs[k]);
   if (kinds.length) {

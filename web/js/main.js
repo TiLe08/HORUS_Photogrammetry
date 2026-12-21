@@ -24,7 +24,7 @@ function stepsBar() {
   nav.innerHTML = '';
   if (!app.project) return;
   const p = app.project;
-  const hasModel = !!(p.rasters && (p.rasters.ortho || p.rasters.basemap)) || p.status === 'modelled';
+  const hasModel = !!(p.rasters && (p.rasters.ortho || p.rasters.basemap)) || ['modelled', 'planned'].includes(p.status);
   STEPS.forEach((s, i) => {
     const enabled = i === 0 || (i === 1 ? true : hasModel);
     const b = el('button', { disabled: !enabled, onclick: () => go(p.id, s.id), title: enabled ? '' : t('need_model', 'Needs a model or a satellite background first') },

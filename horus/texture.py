@@ -1,6 +1,6 @@
 """Texture baking: build one UV atlas for a target mesh and fill it from colour sources
 (the original photo-textured mesh, the orthophoto, a blueprint, or a flat colour).
-Used after simplification and for the combined PV*SOL export (one JPEG, at most 4096 px)."""
+Used after simplification and for the combined PV*SOL export (one JPEG atlas)."""
 from __future__ import annotations
 import numpy as np
 from PIL import Image, ImageDraw
@@ -30,10 +30,11 @@ class MeshSource:
 
     def sample(self, P: np.ndarray) -> np.ndarray:
         out = np.zeros((len(P), 3), np.uint8)
-        k = 4
+        k = min(4, len(self.a))
         for s in range(0, len(P), 400_000):
             p = P[s:s + 400_000]
             _, idx = self.tree.query(p, k=k)
+            idx = idx.reshape(len(p), k)
             best_d = np.full(len(p), np.inf)
             best_f = np.zeros(len(p), np.int64)
             best_w = np.zeros((len(p), 3))
@@ -188,11 +189,32 @@ def bake(target: Mesh, sources: list, face_source: np.ndarray | None = None, siz
     for i, tri in enumerate(uvp):
         pts = [tuple(x) for x in tri]
         draw.polygon(pts, fill=i + 1, outline=i + 1)
-    idimg = np.asarray(ids, np.int64)
-    ys, xs = np.nonzero(idimg)
-    tri = idimg[ys, xs] - 1
+    idimg = np.asarray(ids)
+    img = np.zeros((size, size, 3), np.uint8)
+    # Bound barycentric and colour lookup temporaries even for 8K atlases.
+    rows = max(1, 262144 // size)
+    for y0 in range(0, size, rows):
+        if progress:
+            progress(40 + 50 * y0 / size, "sample")
+        _sample_strip(m, sources, face_source, uvp, idimg[y0:y0 + rows], img[y0:y0 + rows], y0)
+    # bleed colours into empty texels so mipmaps do not show black seams
+    empty = idimg == 0
+    if empty.any() and (~empty).any():
+        iy, ix = ndimage.distance_transform_edt(empty, return_distances=False, return_indices=True)
+        img = img[iy, ix]
+    m.materials = [{"name": "baked", "texture": None}]
+    if progress:
+        progress(100, "done")
+    return m, Image.fromarray(img)
+
+
+def _sample_strip(m, sources, face_source, uvp, ids, img, y0):
+    ys, xs = np.nonzero(ids)
+    if not len(ys):
+        return
+    tri = ids[ys, xs] - 1
     # barycentric of pixel centres in UV triangle -> 3D point
-    px = np.stack([xs + 0.5, ys + 0.5], 1)
+    px = np.stack([xs + 0.5, ys + y0 + 0.5], 1)
     t = uvp[tri]
     v0, v1, v2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0], px - t[:, 0]
     den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
@@ -206,20 +228,8 @@ def bake(target: Mesh, sources: list, face_source: np.ndarray | None = None, siz
     b0 = 1 - b1 - b2
     Vt = m.V[m.F[tri]]
     P = Vt[:, 0] * b0[:, None] + Vt[:, 1] * b1[:, None] + Vt[:, 2] * b2[:, None]
-    img = np.zeros((size, size, 3), np.uint8)
     fs = face_source[tri]
     for k, src in enumerate(sources):
         sel = np.nonzero(fs == k)[0]
         if len(sel):
-            if progress:
-                progress(40 + 50 * k / max(1, len(sources)), "sample")
             img[ys[sel], xs[sel]] = src.sample(P[sel])
-    # bleed colours into empty texels so mipmaps do not show black seams
-    empty = idimg == 0
-    if empty.any() and (~empty).any():
-        _, (iy, ix) = ndimage.distance_transform_edt(empty, return_indices=True)
-        img = img[iy, ix]
-    m.materials = [{"name": "baked", "texture": None}]
-    if progress:
-        progress(100, "done")
-    return m, Image.fromarray(img)

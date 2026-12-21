@@ -1,7 +1,7 @@
 """Exports: 3D model (OBJ/GLB/PLY/STL, PV*SOL-ready preset), orthophoto (GeoTIFF, JPEG + world file),
 DSM/DTM, module layout (DXF, GeoJSON, CSV). All files land in <project>/exports/."""
 from __future__ import annotations
-import io, json, re, shutil, time, zipfile
+import io, json, re, time, zipfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -12,8 +12,6 @@ from .mesh import Mesh, write_obj, to_glb
 from .meshops import History, op_crop
 from .texture import MeshSource, RasterSource, FlatSource, bake
 from . import pvsol_opt
-
-PVSOL_MAX_VERTICES = 180_000   # PV*SOL: hard limit 500k, recommended 200k
 
 
 def _safe(name: str) -> str:
@@ -66,9 +64,11 @@ def export_model(job: Job, pid: str, opts: dict) -> dict:
     tex_size = int(opts.get("texture_size", 4096))
     rasters = p.get("rasters") or {}
     job.update(progress=2, stage="load")
-    parts_src = []
     model = None
-    if opts.get("include_model", True) and (d / "model" / "versions.json").exists():
+    has_model = (d / "model" / "versions.json").exists()
+    if opts.get("include_model") and not has_model:
+        raise RuntimeError("no_model")
+    if opts.get("include_model", True) and has_model:
         model = History(d / "model").load_current()
         if opts.get("crop", True) and p.get("aoi"):
             pts = [frame.wgs_to_local(a[0], a[1]) for a in p["aoi"]]
@@ -93,13 +93,22 @@ def export_model(job: Job, pid: str, opts: dict) -> dict:
         simple, opt_stats = res["mesh"], res["stats"]
     else:
         simple = model
+    if preset == "pvsol":
+        total = sum(len(m.V) for m, _, _ in extra) + (len(simple.V) if simple is not None else 0)
+        if total > pvsol_opt.PVSOL_MAX_VERTICES:
+            raise RuntimeError("pvsol_too_large")
     # combine geometry
     out_dir = d / "exports"
     out_dir.mkdir(exist_ok=True)
     name = _safe(opts.get("name") or f"{p['name']}_{time.strftime('%Y%m%d_%H%M')}")
     folder = out_dir / name
-    if folder.exists():
-        shutil.rmtree(folder)
+    # Preserve earlier variants, including exports made in the same minute.
+    stem = name
+    suffix = 1
+    while folder.exists() or (out_dir / f"{name}.zip").exists():
+        suffix += 1
+        name = f"{stem}_{suffix}"
+        folder = out_dir / name
     folder.mkdir()
     sources, face_src, Vs, Fs = [], [], [], []
     nv = 0

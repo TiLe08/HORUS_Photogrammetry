@@ -170,6 +170,12 @@ export class PlanView3D {
     this.g.modules.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x8a9bb0, transparent: true, opacity: 0.6 })));
     this.v.requestRender();
   }
+  // Survey control points must ignore planned geometry and detected surfaces.
+  pickModel(ev) {
+    if (!this.g.model.visible || !this.modelRoot) return null;
+    const hit = this.v.pick(ev, [this.modelRoot]);
+    return hit ? fromV(hit.point) : null;
+  }
   // pick -> {kind, id|fid/key, point(local)}
   pick(ev) {
     const objs = [];

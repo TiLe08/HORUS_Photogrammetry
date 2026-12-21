@@ -6,6 +6,7 @@ import { get, post, waitJob } from './api.js';
 import { Viewer3D, THREE, toV, fromV, compass } from './viewer3d.js';
 
 addStrings({
+  m_blueprints: ['Add buildings from blueprints', 'Gebäude aus Plänen hinzufügen'],
   m_versions: ['Model versions', 'Modellversionen'], m_tools: ['Tools', 'Werkzeuge'], m_view: ['View', 'Ansicht'],
   m_select: ['Selection', 'Auswahl'], sel_lasso: ['Lasso', 'Lasso'], sel_top: ['Top-view polygon', 'Polygon von oben'],
   sel_clear: ['Clear selection', 'Auswahl aufheben'], sel_count: ['{n} faces selected', '{n} Dreiecke ausgewählt'],
@@ -254,6 +255,7 @@ export async function mount(root, app) {
     el('div.row', {}, el('span.dim.grow', {}, t('clip')), clipLbl), clipIn,
     el('div.row', {}, el('span.dim', { style: { width: '50px' } }, t('sun')), sunAz, sunEl),
     el('div.sp'),
+    el('button.btn', { onclick: () => { app.openLayers = pid; app.go(pid, 'plan'); } }, t('m_blueprints'), ' →'),
     el('button.btn.primary', { onclick: () => app.go(pid, 'surfaces') }, t('to_surfaces'), ' →'));
 
   renderVersions();
