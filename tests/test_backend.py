@@ -222,6 +222,18 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers.get("cache-control"), "no-cache")
         self.assertIsNone(c.get("/vendor/three/build/three.module.js").headers.get("cache-control"))
+        # index.html points at addresses that change with every program update
+        from horus.server import BUILD
+        html = c.get("/").text
+        self.assertIn(f'"/b/{BUILD}/js/main.js"', html)
+        self.assertIn(f'"/b/{BUILD}/css/app.css"', html)
+        r = c.get(f"/b/{BUILD}/js/model.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("javascript", r.headers["content-type"])
+        self.assertIn("immutable", r.headers["cache-control"])
+        self.assertEqual(c.get("/b/old/js/model.js").headers["cache-control"], "no-cache")
+        self.assertEqual(c.get(f"/b/{BUILD}/../horus/server.py").status_code, 404)
+        self.assertEqual(c.get(f"/b/{BUILD}/index.html").status_code, 404)
 
 
 if __name__ == "__main__":
