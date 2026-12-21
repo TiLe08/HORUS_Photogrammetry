@@ -85,8 +85,11 @@ Press **F1** on any screen for a guided tour of that screen.
 
 ## Add a proposed building to a drone survey
 
-1. Open the processed model in step 2 and choose **Add buildings from blueprints**. This opens
-   **Layers** in step 4. Import a PDF page or an image and adjust its opacity.
+1. In step 2 **Model**, use the tabs at the top of the left sidebar. **Mesh** edits the scan.
+   **Layers** lets you import a PDF page or image and adjust its opacity. **Buildings** lets
+   you draw a rectangle or polygon in 2D, or choose **Draw on 3D model** to pick corners on
+   the scan. The first 3D point sets the base height. Press Enter to finish. These changes
+   are shared with step 4. To trace a blueprint, start in **Layers**.
 2. Choose **Align to 3D model**. Click a landmark on the drawing, then the same landmark on the
    scan. Repeat for at least two widely separated points and press Enter. Use three or more
    points to check the mean horizontal residual. Check an independent dimension before tracing.

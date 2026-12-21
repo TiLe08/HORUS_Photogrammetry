@@ -32,7 +32,7 @@ const STEP_PANELS = {
   out: () => import('./plan/panel_out.js'),
 };
 
-export async function mount(root, app, stepId) {
+export async function mount(root, app, stepId, modelSection = null) {
   const pid = app.project.id, project = app.project;
   const conv = project.frame?.convergence || 0;
   // the plan store survives step changes (same project)
@@ -51,7 +51,7 @@ export async function mount(root, app, stepId) {
   v2.rot = 0;
 
   const ctx = {
-    app, pid, project, conv, store, v2, v3: null, step: stepId, side, stage, toolbar, legendEl,
+    app, pid, project, conv, store, v2, v3: null, step: stepId, modelSection, side, stage, toolbar, legendEl,
     mode: localStorage.getItem('horus.planmode') === '3d' ? '3d' : '2d',
     sel: null, tool: null, heat: null, overlays: [], destroyed: false,
     hasModel: false, modelInfo: null, aoi: [],
@@ -272,6 +272,7 @@ export async function mount(root, app, stepId) {
       const h = ctx.v3.pick(e);
       if (ctx.tool?.pick3d) { ctx.tool.pick3d(h, e); return; }
       if (!h) { ctx.select(null); return; }
+      if (ctx.modelSection && h.kind !== 'building') return ctx.select(null);
       if (h.kind === 'module') ctx.select({ kind: 'formation', id: h.fid, key: h.key });
       else if (h.kind === 'surface' || h.kind === 'building') ctx.select({ kind: h.kind, id: h.id });
       else ctx.select(null);
@@ -425,7 +426,7 @@ export async function mount(root, app, stepId) {
       down(p, e) {
         if (e.button !== 0) return;
         const bpSel = ctx.sel?.kind === 'blueprint' ? ctx.selected() : null;
-        let h = ctx.hit(p);
+        let h = ctx.hit(p, ctx.modelSection ? ['building'] : undefined);
         if (bpSel) {   // a selected blueprint can be dragged where it is (Alt: even over other objects)
           const tf = bpSel.tf, c = Math.cos(tf.rot * Math.PI / 180), s = Math.sin(tf.rot * Math.PI / 180), dx = (p[0] - tf.tx) / tf.scale, dy = (p[1] - tf.ty) / tf.scale;
           const px = dx * c + dy * s, py = dx * s - dy * c;

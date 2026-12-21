@@ -1,12 +1,12 @@
 // Step 2: textured 3D model viewer with post-processing tools. Every operation creates a new model version
 // on the server; undo/redo (Ctrl+Z / Ctrl+Y) moves between versions, so a bad smoothing pass is one key away.
+import { modelTabs } from './model_tabs.js';
 import { t, addStrings } from './i18n.js';
 import { el, $, modal, toast, errToast, fmt, confirmDlg, field } from './ui.js';
 import { get, post, waitJob } from './api.js';
 import { Viewer3D, THREE, toV, fromV, compass } from './viewer3d.js';
 
 addStrings({
-  m_blueprints: ['Add buildings from blueprints', 'Gebäude aus Plänen hinzufügen'],
   m_versions: ['Model versions', 'Modellversionen'], m_tools: ['Tools', 'Werkzeuge'], m_view: ['View', 'Ansicht'],
   m_select: ['Selection', 'Auswahl'], sel_lasso: ['Lasso', 'Lasso'], sel_top: ['Top-view polygon', 'Polygon von oben'],
   sel_clear: ['Clear selection', 'Auswahl aufheben'], sel_count: ['{n} faces selected', '{n} Dreiecke ausgewählt'],
@@ -32,10 +32,15 @@ addStrings({
   op_note: ['Each operation creates a new version. Ctrl+Z goes back.', 'Jede Bearbeitung erzeugt eine neue Version. Strg+Z geht zurück.'],
 });
 
-export async function mount(root, app) {
+export async function mount(root, app, stepId, section) {
+  if (section === 'layers' || section === 'buildings') {
+    const planner = await import('./planner.js');
+    return planner.mount(root, app, 'plan', section);
+  }
   const pid = app.project.id;
   const side = el('div.side'), stage = el('div.stage');
   root.append(el('div.view.split2', {}, side, stage));
+  side.append(modelTabs('mesh', key => app.go(pid, 'model/' + key)));
   let info = await get(`/api/projects/${pid}/model`);
   if (!info.versions.length) {
     stage.append(el('div.empty', { style: { marginTop: '20vh' } }, t('no_model_yet')));
@@ -255,7 +260,6 @@ export async function mount(root, app) {
     el('div.row', {}, el('span.dim.grow', {}, t('clip')), clipLbl), clipIn,
     el('div.row', {}, el('span.dim', { style: { width: '50px' } }, t('sun')), sunAz, sunEl),
     el('div.sp'),
-    el('button.btn', { onclick: () => { app.openLayers = pid; app.go(pid, 'plan'); } }, t('m_blueprints'), ' →'),
     el('button.btn.primary', { onclick: () => app.go(pid, 'surfaces') }, t('to_surfaces'), ' →'));
 
   renderVersions();

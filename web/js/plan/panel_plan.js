@@ -1,5 +1,6 @@
 // Step 4: PV planning. Tabs: modules (formations), buildings (extruded new buildings with roofs),
 // layers & blueprints (overlay plans, align with reference points).
+import { modelTabs } from '../model_tabs.js';
 import { t, addStrings } from '../i18n.js';
 import { el, toast, errToast, fmt, confirmDlg, field, modal, prompt } from '../ui.js';
 import { post, put, api } from '../api.js';
@@ -11,6 +12,10 @@ import { pathPoly } from './view2d.js';
 import { surfaceAt, obstacleTool, obstacleCard } from './panel_surfaces.js';
 
 addStrings({
+  pl_draw_scan: ['Draw on 3D model', 'Im 3D-Modell zeichnen'],
+  pl_scan_hint: ['Click corners on the scan. The first point sets the base height. Enter finishes, Backspace undoes, Esc cancels.', 'Ecken im Modell anklicken. Der erste Punkt legt die Grundhöhe fest. Enter beendet, Rücktaste korrigiert, Esc bricht ab.'],
+  pl_finish_scan: ['Finish building', 'Gebäude fertigstellen'],
+  pl_invalid_fp: ['Choose at least three corners enclosing an area.', 'Mindestens drei Ecken wählen, die eine Fläche einschließen.'],
   bp_model: ['Align to 3D model', 'Am 3D-Modell ausrichten'],
   bp_source: ['Pair {n} · Click a landmark on the blueprint. Enter applies two or more pairs.', 'Paar {n} · Punkt auf dem Plan wählen. Ab zwei Paaren mit Enter bestätigen.'],
   bp_target: ['Click the same landmark on the 3D model. Backspace undoes, Esc cancels.', 'Denselben Punkt im 3D-Modell wählen. Rücktaste macht rückgängig, Esc bricht ab.'],
@@ -85,13 +90,25 @@ addStrings({
   pl_next: ['Continue: simulation', 'Weiter: Simulation'],
 });
 
-let tab = 'modules';
-export function init(ctx) {
-  if (ctx.app.openLayers === ctx.pid) {
-    delete ctx.app.openLayers;
-    tab = 'layers';
-    ctx.mode = '2d';
+function switchTab(ctx, key) {
+  if (!ctx.modelSection) {
+    ctx.planTab = key;
+    ctx.renderPanel();
+    return;
   }
+  if (key === 'mesh') return ctx.app.go(ctx.pid, 'model');
+  ctx.setTool(ctx.selectTool());
+  ctx.side.scrollTop = 0;
+  ctx.planTab = key;
+  // Keep the loaded scan, camera and zoom when switching between design tools.
+  history.replaceState(null, '', '#/p/' + ctx.pid + '/model/' + key);
+  if (key === 'layers') ctx.setMode('2d');
+  ctx.select(null);
+}
+
+export function init(ctx) {
+  ctx.planTab = ctx.modelSection || 'modules';
+  if (ctx.modelSection) ctx.mode = ctx.hasModel && ctx.planTab === 'buildings' ? '3d' : '2d';
   ctx.overlays.length = 0;
   ctx.overlays.push((g, v) => {   // labels of arrays
     if (v.scale < 2.5) return;
@@ -386,16 +403,16 @@ export async function editMount(ctx, base) {
 }
 
 // ---------- buildings ----------
-async function drawBuilding(ctx, mode, parentId) {
-  ctx.setMode('2d');
-  ctx.drawTool(mode, async (fp) => {
+function drawBuilding(ctx, mode, parentId) {
+  const create = async (fp, pickedBase = null) => {
+    if (Math.abs(polyArea(fp)) < 1e-8) return toast(t('pl_invalid_fp'), 'err');
     const { store } = ctx;
     const c = centroid(fp);
     let parent = parentId ? store.plan.buildings.find(b => b.id === parentId) : null;
     if (!parent) parent = store.plan.buildings.filter(b => pip(c[0], c[1], b.footprint)).sort((a, b) => topOf(b) - topOf(a))[0] || null;
-    let base = null;
+    let base = pickedBase;
     if (parent) base = Math.max(topOf(parent), ...fp.map(q => roofHeightAt(parent, q)));
-    else {
+    else if (base === null) {
       try { const r = await post(`/api/projects/${ctx.pid}/heights`, { points: fp }); const v = (r.dtm || []).filter(x => x != null).sort((a, b) => a - b); if (v.length) base = v[v.length >> 1]; } catch (e) { /* no DTM */ }
     }
     if (base === null && ctx.hasModel) toast(t('pl_unset'), '', 8000);
@@ -404,7 +421,41 @@ async function drawBuilding(ctx, mode, parentId) {
     if (parent) { b.height = 2.5; b.roof.type = 'flat'; }
     store.commit(P => P.buildings.push(b), 'building');
     ctx.select({ kind: 'building', id: b.id });
-  }, { hint: t('pl_build_hint') + ' ' + t(mode === 'rect' ? 'hint_rect' : 'hint_poly') });
+  };
+  if (mode === 'scan') {
+    drawOnScan(ctx, create);
+    return;
+  }
+  ctx.setMode('2d');
+  ctx.drawTool(mode, create, { hint: t('pl_build_hint') + ' ' + t(mode === 'rect' ? 'hint_rect' : 'hint_poly') });
+}
+
+export function drawOnScan(ctx, create) {
+  const points = [];
+  const refresh = () => ctx.v3.overlay(points.length ? [{ pts: points, closed: points.length >= 3, markers: true }] : []);
+  function finish() {
+    const footprint = points.map(([x, y]) => [x, y]);
+    if (footprint.length < 3 || Math.abs(polyArea(footprint)) < 1e-8) return toast(t('pl_invalid_fp'), 'err');
+    ctx.setTool(ctx.selectTool());
+    create(footprint, Math.round(points[0][2] * 1000) / 1000);
+  }
+  ctx.setTool({
+    name: 'draw-scan', hint: t('pl_scan_hint'), finish,
+    pickModel(point) {
+      if (!point) return toast(t('pl_miss'));
+      if (points.length >= 3 && dist2(points[0], point) < 0.01) return finish();
+      if (points.length && dist2(points[points.length - 1], point) < 0.01) return;
+      points.push(point);
+      refresh();
+    },
+    key(e) {
+      if (e.key === 'Enter') { finish(); return true; }
+      if (e.key === 'Backspace') { points.pop(); if (ctx.v3) refresh(); return true; }
+      return false;
+    },
+    cancel() { ctx.v3?.overlay([]); },
+  });
+  ctx.setMode('3d');
 }
 function buildingCard(ctx, b) {
   const { store } = ctx;
@@ -495,7 +546,6 @@ async function addBlueprint(ctx) {
     const tf = { tx: v.cx - res.width * scale / 2, ty: v.cy + res.height * scale / 2, rot: 0, scale };
     ctx.store.commit(P => P.blueprints.push({ id: res.id, name: res.name, w: res.width, h: res.height, dpi: res.dpi || null, tf, opacity: 0.6, visible: true }), 'blueprint');
     ctx.select({ kind: 'blueprint', id: res.id });
-    tab = 'layers'; ctx.renderPanel();
   } catch (e) { errToast(e); }
 }
 // pixel <-> world for a blueprint transform
@@ -600,8 +650,8 @@ function blueprintCard(ctx, bp) {
     el('button.btn.primary.small', { onclick: () => alignTool(ctx, bp) }, '⌖ ' + t('bp_align')),
     ctx.hasModel ? el('button.btn.small', { onclick: () => alignTool(ctx, bp, true) }, t('bp_model')) : null,
     el('button.btn.small.primary', { onclick: () => {
-      tab = 'buildings';
-      ctx.select(null);
+      switchTab(ctx, 'buildings');
+      if (!ctx.modelSection) ctx.select(null);
       drawBuilding(ctx, 'poly');
     } }, t('bp_trace')),
     el('button.btn.small', { onclick: () => northTool(ctx, bp, !!o.grid) }, '🧭 ' + t('bp_north')),
@@ -633,12 +683,17 @@ function layerRow(ctx, key, label) {
 // ---------- panel ----------
 export function render(ctx, side) {
   const { store } = ctx, P = store.plan;
-  const st = ctx.stats();
-  side.append(el('div.tabs', {}, ...[['modules', 'pl_modules'], ['buildings', 'pl_buildings'], ['layers', 'pl_layers']].map(([k, l]) =>
-    el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; ctx.renderPanel(); } }, t(l)))));
-  side.append(el('div.kpi', {},
-    el('div', {}, el('b', {}, fmt(st.kwp, 2) + ' kWp'), el('span', {}, t('pl_total'))),
-    el('div', {}, el('b', {}, fmt(st.n, 0)), el('span', {}, t('ly_modules')))));
+  const tab = ctx.planTab;
+  if (ctx.modelSection) {
+    side.append(modelTabs(tab, key => switchTab(ctx, key)));
+  } else {
+    const st = ctx.stats();
+    side.append(el('div.tabs', {}, ...[['modules', 'pl_modules'], ['buildings', 'pl_buildings'], ['layers', 'pl_layers']].map(([k, l]) =>
+      el('button', { class: tab === k ? 'on' : '', onclick: () => switchTab(ctx, k) }, t(l)))));
+    side.append(el('div.kpi', {},
+      el('div', {}, el('b', {}, fmt(st.kwp, 2) + ' kWp'), el('span', {}, t('pl_total'))),
+      el('div', {}, el('b', {}, fmt(st.n, 0)), el('span', {}, t('ly_modules')))));
+  }
   const sel = ctx.selected();
 
   if (tab === 'modules') {
@@ -673,6 +728,7 @@ export function render(ctx, side) {
   } else if (tab === 'buildings') {
     side.append(el('div.dim', { style: { fontSize: '12px' } }, t('pl_build_hint')),
       el('div.row', {}, el('button.btn', { onclick: () => drawBuilding(ctx, 'rect') }, '⬒ ' + t('pl_draw_rect')), el('button.btn', { onclick: () => drawBuilding(ctx, 'poly') }, '⬠ ' + t('pl_draw_poly'))));
+    if (ctx.hasModel) side.append(el('button.btn.primary', { onclick: () => drawBuilding(ctx, 'scan') }, t('pl_draw_scan')));
     if (ctx.sel?.kind === 'building' && sel) side.append(buildingCard(ctx, sel));
     const list = el('div.list');
     const depth = (b) => b.parent ? 1 + depth(P.buildings.find(x => x.id === b.parent) || {}) : 0;
@@ -698,7 +754,7 @@ export function render(ctx, side) {
       el('span.grow', {}, bp.name || bp.id)));
     side.append(list);
   }
-  side.append(el('div.sp'), el('button.btn.primary', { onclick: () => ctx.app.go(ctx.pid, 'sim') }, t('pl_next') + ' →'));
+  if (!ctx.modelSection) side.append(el('div.sp'), el('button.btn.primary', { onclick: () => ctx.app.go(ctx.pid, 'sim') }, t('pl_next') + ' →'));
 }
 
 export function onKey(ctx, e) {
@@ -719,9 +775,11 @@ export function onKey(ctx, e) {
   }
 }
 export function tools(ctx) {
+  if (ctx.tool?.name === 'draw-scan') return [ctx.toolButton(t('pl_finish_scan'), 'Enter', 'draw-scan', ctx.tool.finish)];
+  if (ctx.modelSection) return [];
   return [
     ctx.toolButton('▦', t('pl_fill_area'), 'draw-poly', () => drawArea(ctx)),
-    ctx.toolButton('⬒', t('pl_buildings') + ': ' + t('pl_draw_rect'), 'draw-rect', () => { tab = 'buildings'; drawBuilding(ctx, 'rect'); }),
+    ctx.toolButton('⬒', t('pl_buildings') + ': ' + t('pl_draw_rect'), 'draw-rect', () => { switchTab(ctx, 'buildings'); drawBuilding(ctx, 'rect'); }),
     ctx.sel?.kind === 'formation' ? ctx.toolButton('✎', t('pl_edit_mods'), 'toggle', () => ctx.tool?.name === 'toggle' ? ctx.setTool(ctx.selectTool()) : toggleTool(ctx, ctx.selected())) : null,
   ].filter(Boolean);
 }

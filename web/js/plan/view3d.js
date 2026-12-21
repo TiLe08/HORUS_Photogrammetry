@@ -200,6 +200,10 @@ export class PlanView3D {
       const pts = l.pts.map(p => toV(p[0], p[1], (p[2] || 0) + 0.06));
       if (l.closed) pts.push(pts[0]);
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      if (l.markers) {
+        const markers = new THREE.PointsMaterial({ color: 0xffd04a, size: 8, sizeAttenuation: false, depthTest: false });
+        this.g.overlay.add(new THREE.Points(geo.clone(), markers));
+      }
       this.g.overlay.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: l.color || 0xffd04a, depthTest: false })));
     }
     this.v.requestRender();

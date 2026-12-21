@@ -19,6 +19,20 @@ Auf jedem Bildschirm zeigt **F1** eine Einführung. **Strg+Z / Strg+Y** machen �
 * Ohne Drohnenbilder: *Kein Drohnenflug? Auf Satellitenbild planen*.
 
 ## 2. Modell
+
+Oben links stehen drei Reiter zur Verfügung.
+
+* **Netz** öffnet die Werkzeuge zum Bearbeiten des Drohnenmodells.
+* **Ebenen** → **Plan importieren** öffnet PDF- und Bilddateien. Über **Am 3D-Modell ausrichten**
+  mindestens zwei Punktpaare wählen und mit Enter bestätigen. Dann **Gebäude nachzeichnen und extrudieren**.
+* **Gebäude** → **Im 3D-Modell zeichnen** legt die Grundhöhe mit dem ersten Klick fest.
+  Weitere Ecken wählen und mit Enter abschließen. Alternativ in 2D ein Rechteck oder Polygon zeichnen.
+  Höhe und Dachform prüfen und **Kombiniertes Modell exportieren** wählen.
+
+Die Ebenen und Gebäude erscheinen auch in Schritt 4.
+
+### Netz bearbeiten
+
 * Linke Maus drehen, rechte verschieben, Rad zoomen.
 * Auswahl mit **Lasso (L)** oder **Polygon von oben (P)**, dann *Löschen*, *Glätten*, *Ebene*.
 * *Auf Projektfläche zuschneiden*, *Lose Teile entfernen*, *Löcher füllen*, *Vereinfachen*.

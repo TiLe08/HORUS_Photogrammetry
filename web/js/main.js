@@ -39,7 +39,7 @@ export function go(pid, step) { location.hash = pid ? `#/p/${pid}/${step || 'sit
 app.go = go;
 
 async function route() {
-  const m = location.hash.match(/^#\/p\/([\w-]+)\/?(\w+)?/);
+  const m = location.hash.match(/^#\/p\/([\w-]+)\/?(\w+)?(?:\/(\w+))?/);
   if (current && current.view && current.view.unmount) { try { await current.view.unmount(); } catch (e) { console.error(e); } }
   current = null;
   const main = $('#main');
@@ -53,7 +53,7 @@ async function route() {
     updateUndo();
     return;
   }
-  const [, pid, stepId = 'site'] = m;
+  const [, pid, stepId = 'site', section] = m;
   try {
     if (!app.project || app.project.id !== pid) {
       app.project = await get('/api/projects/' + pid);
@@ -66,7 +66,7 @@ async function route() {
   stepsBar();
   try {
     const mod = await step.load();
-    current.view = await mod.mount(main, app, step.id);
+    current.view = await mod.mount(main, app, step.id, step.id === 'model' ? section : undefined);
   } catch (e) { errToast(e); }
   updateUndo();
 }

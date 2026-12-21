@@ -56,7 +56,7 @@ ok('plane basis orthonormal', () => {
 });
 // The panel registers translations at import time.
 globalThis.localStorage = { getItem: () => 'en' };
-const { fitBlueprint } = await import(P + 'panel_plan.js');
+const { fitBlueprint, drawOnScan } = await import(P + 'panel_plan.js');
 ok('blueprint pixels align to local survey coordinates', () => {
   const { tf, residual } = fitBlueprint([
     { px: [0, 0], w: [12, -9] },
@@ -66,5 +66,30 @@ ok('blueprint pixels align to local survey coordinates', () => {
   assert.ok(Math.abs(tf.scale - 0.1) < 1e-12 && Math.abs(tf.rot - 90) < 1e-12);
   assert.ok(Math.abs(tf.tx - 12) < 1e-12 && Math.abs(tf.ty + 9) < 1e-12);
   assert.ok(residual < 1e-12);
+});
+ok('3D building picks preserve local XY and first elevation', () => {
+  let overlay, created;
+  const ctx = {
+    v3: { overlay: lines => { overlay = lines; } },
+    setMode: mode => assert.equal(mode, '3d'),
+    selectTool: () => ({ name: 'select' }),
+    setTool(tool) { this.tool?.cancel?.(); this.tool = tool; },
+  };
+  drawOnScan(ctx, (fp, base) => { created = { fp, base }; });
+  ctx.tool.pickModel([10, -5, 3.4561]);
+  ctx.tool.pickModel([11, -4, 7]);
+  ctx.tool.key({ key: 'Backspace' });
+  ctx.tool.pickModel([15, -5, 4]);
+  ctx.tool.pickModel([15, -5, 4]);
+  ctx.tool.pickModel([15, 2, 5]);
+  assert.equal(overlay[0].closed, true);
+  ctx.tool.key({ key: 'Enter' });
+  assert.deepEqual(created, { fp: [[10, -5], [15, -5], [15, 2]], base: 3.456 });
+  assert.deepEqual(overlay, []);
+  assert.equal(ctx.tool.name, 'select');
+  drawOnScan(ctx, () => assert.fail('cancelled drawing was committed'));
+  ctx.tool.pickModel([0, 0, 0]);
+  ctx.setTool(ctx.selectTool());
+  assert.deepEqual(overlay, []);
 });
 console.log(`${n} tests passed`);
