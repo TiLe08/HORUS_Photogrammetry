@@ -69,8 +69,10 @@ project area. Nothing is removed automatically; tick the groups to exclude.
    version (Ctrl+Z / Ctrl+Y).
 3. **Surfaces** – automatic detection of pitched / flat roofs, facades, open fields and paved areas
    with obstacles (chimneys, skylights). Reclassify, draw or delete without re-modelling.
-4. **PV planning** – 2D top view and 3D; fill surfaces, draw module areas, auto-fill all suitable
-   surfaces; move, rotate (Q/E), split, combine arrays, remove single modules (Del); mounting presets
+4. **PV planning** – 2D top view and 3D; fill surfaces, draw module areas (frames and selection boxes
+   follow the roof edges, not the map), auto-fill all suitable surfaces; align rows to any clicked roof
+   edge; gaps of adjustable width every x modules and every y rows; move, rotate (Q/E), split, combine
+   arrays, remove single modules (Del); mounting presets
    (K2, T.Werk, generic, your own); modules (Trina, Jinko, JA, LONGi, Aiko, your own); new buildings
    (flat, mono-pitch, gable, hip, pyramid, saw-tooth, stackable) textured from the orthophoto or a
    blueprint; blueprints (PDF/images) aligned with reference points.

@@ -157,3 +157,55 @@ export function triangulate2D(THREE, outer, holes = []) {
   return THREE.ShapeUtils.triangulateShape(o, h);
 }
 export const uid = (p = 'x') => p + Math.random().toString(36).slice(2, 9);
+
+// ---- frames aligned with roof edges instead of the map ----
+// nearest polygon edge to p (top view). Polygons that contain p win over closer edges of other polygons.
+// returns {a, b, ang (rad, direction a->b), d} or null
+export function edgeNear(p, polys, maxDist = Infinity) {
+  let best = null;
+  const scan = (list, lim) => {
+    for (const poly of list) for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      if (dist2(a, b) < 0.05) continue;
+      const d = segDist(p[0], p[1], a[0], a[1], b[0], b[1]);
+      if (d < lim && (!best || d < best.d)) best = { a: [a[0], a[1]], b: [b[0], b[1]], ang: Math.atan2(b[1] - a[1], b[0] - a[0]), d };
+    }
+  };
+  // smallest containing polygon first (a dormer inside a roof, a roof inside its building)
+  const inside = polys.filter(q => q.length > 2 && pip(p[0], p[1], q)).sort((x, y) => Math.abs(polyArea(x)) - Math.abs(polyArea(y)));
+  if (inside.length) scan([inside[0]], Infinity);
+  if (!best) scan(polys, maxDist);
+  return best;
+}
+// rectangle with one corner at p0, the opposite corner at p1 and its sides along angle ang (rad)
+export function alignedBox(p0, p1, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang), dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+  const du = dx * c + dy * s, dw = -dx * s + dy * c;
+  return [[p0[0], p0[1]], [p0[0] + c * du, p0[1] + s * du], [p0[0] + c * du - s * dw, p0[1] + s * du + c * dw], [p0[0] - s * dw, p0[1] + c * dw]];
+}
+// fold an angle (deg) onto the 90° equivalent closest to ref (deg): rows stay rows, only the frame turns
+export function nearestQuarter(deg, ref = 0) {
+  let x = deg;
+  while (x - ref > 45) x -= 90;
+  while (x - ref <= -45) x += 90;
+  return x;
+}
+// Frame of a module array in top view: the two grid axes of its first module (a skewed box on a pitched roof).
+// toG(p) -> grid coordinates, fromG(g) -> top view; hull = frame around all modules (with pad in metres).
+export function gridFrame(cells, pad = 0) {
+  if (!cells.length) return null;
+  const c = cells[0].corners;
+  let a = [c[1][0] - c[0][0], c[1][1] - c[0][1]], b = [c[3][0] - c[0][0], c[3][1] - c[0][1]];
+  const la = Math.hypot(...a), lb = Math.hypot(...b);
+  if (la < 1e-6 || lb < 1e-6) return null;
+  a = [a[0] / la, a[1] / la]; b = [b[0] / lb, b[1] / lb];
+  const det = a[0] * b[1] - a[1] * b[0];
+  if (Math.abs(det) < 1e-3) return null;     // facade seen edge-on
+  const o = [c[0][0], c[0][1]];
+  const toG = (p) => { const x = p[0] - o[0], y = p[1] - o[1]; return [(x * b[1] - y * b[0]) / det, (a[0] * y - a[1] * x) / det]; };
+  const fromG = (g) => [o[0] + g[0] * a[0] + g[1] * b[0], o[1] + g[0] * a[1] + g[1] * b[1]];
+  const G = cells.flatMap(q => q.corners.map(toG));
+  const [u0, v0, u1, v1] = bbox(G);
+  const hull = [[u0 - pad, v0 - pad], [u1 + pad, v0 - pad], [u1 + pad, v1 + pad], [u0 - pad, v1 + pad]].map(fromG);
+  return { toG, fromG, hull, ang: Math.atan2(a[1], a[0]) };
+}

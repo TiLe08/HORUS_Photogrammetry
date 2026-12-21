@@ -9,13 +9,14 @@ import { View2D, pathPoly } from './plan/view2d.js';
 import { layout } from './plan/layout.js';
 import { buildingFaces } from './plan/buildings.js';
 import { SURFACE_COLORS } from './plan/data.js';
-import { st2xyz, xy2st, pip, dist2, segDist, bbox, rect3, polyArea, centroid } from './plan/geom.js';
+import { st2xyz, xy2st, pip, dist2, segDist, bbox, rect3, polyArea, centroid, edgeNear, alignedBox, gridFrame } from './plan/geom.js';
 
 addStrings({
   v2d: ['2D', '2D'], v3d: ['3D', '3D'], saving: ['Saving…', 'Speichert…'],
   t_select: ['Select / move (V)', 'Auswählen / verschieben (V)'], t_measure: ['Measure (M)', 'Messen (M)'],
   t_fit: ['Fit view (F)', 'Ansicht einpassen (F)'],
-  hint_poly: ['Click corners. Enter or double-click finishes, Backspace removes the last point, Esc cancels. Shift: 15° steps.', 'Ecken klicken. Enter oder Doppelklick beendet, Rücktaste entfernt den letzten Punkt, Esc bricht ab. Umschalt: 15°-Schritte.'],
+  hint_poly: ['Click corners. Enter or double-click finishes, Backspace removes the last point, Esc cancels. Shift: 15° steps from the nearest roof edge.', 'Ecken klicken. Enter oder Doppelklick beendet, Rücktaste entfernt den letzten Punkt, Esc bricht ab. Umschalt: 15°-Schritte ab der nächsten Dachkante.'],
+  hint_box: ['Drag a frame, or click two opposite corners. The frame follows the nearest roof edge at the first corner (Alt: map north). Q / E turn it (Shift: 15°), R takes the next edge of that roof.', 'Rahmen aufziehen oder zwei gegenüberliegende Ecken klicken. Der Rahmen folgt der nächsten Dachkante an der ersten Ecke (Alt: Kartennord). Q / E drehen (Umschalt: 15°), R nimmt die nächste Kante dieses Dachs.'],
   hint_rect: ['Rectangle: click the two ends of one edge, then the depth.', 'Rechteck: die zwei Enden einer Kante klicken, dann die Tiefe.'],
   hint_circle: ['Click the centre, then the radius.', 'Mitte klicken, dann den Radius.'],
   hint_line: ['Click two points.', 'Zwei Punkte klicken.'],
@@ -247,10 +248,11 @@ export async function mount(root, app, stepId, modelSection = null) {
           for (const c of A.cells) if (rm.has(c.key)) { pathPoly(g, v, c.corners); g.stroke(); }
           g.setLineDash([]);
         }
-        if (isSel && R.cells.length) {
-          const bb = bbox(R.cells.flatMap(c => c.corners));
-          const [x0, y0] = v.w2s(bb[0], bb[3]), [x1, y1] = v.w2s(bb[2], bb[1]);
-          g.strokeStyle = 'rgba(255,208,74,.7)'; g.setLineDash([5, 4]); g.strokeRect(Math.min(x0, x1) - 4, Math.min(y0, y1) - 4, Math.abs(x1 - x0) + 8, Math.abs(y1 - y0) + 8); g.setLineDash([]);
+        if (isSel && R.cells.length) {   // frame along the module rows (follows the roof edges once the array is aligned)
+          const F = gridFrame(R.cells, 4 / v.scale);
+          if (F) pathPoly(g, v, F.hull);
+          else { const bb = bbox(R.cells.flatMap(c => c.corners)), m = 4 / v.scale; pathPoly(g, v, [[bb[0] - m, bb[1] - m], [bb[2] + m, bb[1] - m], [bb[2] + m, bb[3] + m], [bb[0] - m, bb[3] + m]]); }
+          g.strokeStyle = 'rgba(255,208,74,.7)'; g.lineWidth = 1; g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
         }
         // missing surface
         if (!R && isSel) toast(t('surface_missing'));
@@ -381,37 +383,81 @@ export async function mount(root, app, stepId, modelSection = null) {
     for (const b of store.plan.buildings) pts.push(...b.footprint);
     return pts;
   };
+  // outlines whose edges frames and drawing directions can follow: scanned surfaces, planned roofs, building footprints
+  ctx.edgePolys = () => {
+    const out = [];
+    for (const S of store.surfaces(conv)) if (S.outline?.length > 2) out.push(S.outline);
+    for (const b of store.plan.buildings) out.push(b.footprint);
+    return out;
+  };
+  ctx.edgeAt = (p, polys) => edgeNear(p, polys || ctx._edges || ctx.edgePolys(), 40 / v2.scale);
   ctx.snap = (p, e, prev) => {
     if (e?.altKey) return p;
     const tol = 9 / v2.scale;
     let best = null, bd = tol;
     for (const q of ctx._snap || []) { const d = dist2(p, q); if (d < bd) { bd = d; best = [q[0], q[1]]; } }
     if (best) return best;
-    if (e?.shiftKey && prev) {
-      const dx = p[0] - prev[0], dy = p[1] - prev[1], L = Math.hypot(dx, dy), a = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+    if (e?.shiftKey && prev) {   // 15° steps counted from the nearest roof edge, not from map north
+      const ref = ctx.edgeAt(prev)?.ang || 0, st = Math.PI / 12;
+      const dx = p[0] - prev[0], dy = p[1] - prev[1], L = Math.hypot(dx, dy), a = ref + Math.round((Math.atan2(dy, dx) - ref) / st) * st;
       return [prev[0] + L * Math.cos(a), prev[1] + L * Math.sin(a)];
     }
     return p;
   };
-  // generic drawing tool: mode poly | rect | circle | line | points(n)
+  // generic drawing tool: mode poly | rect | box | circle | line | points(n)
+  // box: a rectangle from two opposite corners whose sides follow the nearest roof edge (onDone gets (pts, angleRad))
   ctx.drawTool = (mode, onDone, opts = {}) => {
-    ctx._snap = snapPts();
-    const pts = []; let cur = null;
-    const finish = () => { const out = mode === 'rect' ? (pts.length === 3 ? rect3(pts[0], pts[1], pts[2]) : null) : pts.slice(); ctx.setTool(opts.keep ? ctx.tool : selectTool()); if (out && out.length >= (mode === 'line' ? 2 : mode === 'points' ? (opts.n || 1) : 3)) onDone(out); else if (mode === 'circle' && pts.length === 2) onDone(circlePts(pts[0], dist2(pts[0], pts[1]))); };
+    ctx._snap = snapPts(); ctx._edges = ctx.edgePolys();
+    const pts = []; let cur = null, ang = 0, edge = null, dragFrom = null;
+    const finish = () => {
+      if (mode === 'box') { const out = pts.length === 2 ? alignedBox(pts[0], pts[1], ang) : null; ctx.setTool(opts.keep ? ctx.tool : selectTool()); if (out && Math.abs(polyArea(out)) > 0.01) onDone(out, ang); return; }
+      const out = mode === 'rect' ? (pts.length === 3 ? rect3(pts[0], pts[1], pts[2]) : null) : pts.slice(); ctx.setTool(opts.keep ? ctx.tool : selectTool()); if (out && out.length >= (mode === 'line' ? 2 : mode === 'points' ? (opts.n || 1) : 3)) onDone(out); else if (mode === 'circle' && pts.length === 2) onDone(circlePts(pts[0], dist2(pts[0], pts[1]))); };
     const circlePts = (c, r) => Array.from({ length: 24 }, (_, i) => [c[0] + r * Math.cos(i * Math.PI / 12), c[1] + r * Math.sin(i * Math.PI / 12)]);
     const tool = {
-      name: 'draw-' + mode, hint: opts.hint || t({ poly: 'hint_poly', rect: 'hint_rect', circle: 'hint_circle', line: 'hint_line', points: 'hint_line' }[mode]),
+      name: 'draw-' + mode, hint: opts.hint || t({ poly: 'hint_poly', rect: 'hint_rect', box: 'hint_box', circle: 'hint_circle', line: 'hint_line', points: 'hint_line' }[mode]),
       down(p, e) {
         if (e.button !== 0) return;
+        if (mode === 'box') {
+          const q = ctx.snap(p, e);
+          if (!pts.length) { pts.push(q); edge = e.altKey ? null : ctx.edgeAt(q); ang = edge ? edge.ang : 0; dragFrom = q; }
+          else { pts[1] = q; finish(); }
+          v2.request(); return;
+        }
         const q = ctx.snap(p, e, pts[pts.length - 1]);
         if (pts.length && mode === 'poly' && dist2(q, pts[0]) < 9 / v2.scale && pts.length >= 3) { finish(); return; }
         pts.push(q);
         if ((mode === 'rect' && pts.length === 3) || (mode === 'circle' && pts.length === 2) || (mode === 'line' && pts.length === 2) || (mode === 'points' && pts.length === (opts.n || 1))) finish();
         v2.request();
       },
-      move(p, e) { cur = ctx.snap(p, e, pts[pts.length - 1]); v2.request(); },
+      move(p, e) { cur = mode === 'box' ? ctx.snap(p, e) : ctx.snap(p, e, pts[pts.length - 1]); v2.request(); },
+      up(p, e) {   // box: press, drag, release
+        if (mode !== 'box' || !dragFrom || pts.length !== 1) return;
+        const q = ctx.snap(p, e);
+        if (dist2(q, dragFrom) * v2.scale > 6) { pts[1] = q; finish(); }
+        dragFrom = null;
+      },
       dbl() { if (mode === 'poly') { pts.pop(); if (pts.length >= 3) finish(); } },
       key(e) {
+        if (mode === 'box') {
+          const k = e.key.toLowerCase();
+          if (k === 'q' || k === 'e') { ang += (k === 'q' ? 1 : -1) * (e.shiftKey ? 15 : 1) * Math.PI / 180; v2.request(); return true; }
+          if (k === 'r') {   // next edge of the same roof outline, longest first
+            const at = pts[0] || cur; if (!at) return true;
+            const poly = (ctx._edges || []).filter(q => q.length > 2 && pip(at[0], at[1], q)).sort((x, y) => Math.abs(polyArea(x)) - Math.abs(polyArea(y)))[0];
+            if (poly) {
+              const dirs = [];
+              for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length], l = dist2(a, b); if (l > 0.3) dirs.push({ l, a: ((Math.atan2(b[1] - a[1], b[0] - a[0]) % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2) }); }
+              dirs.sort((x, y) => y.l - x.l);
+              const uniq = dirs.filter((d, i) => dirs.findIndex(o => Math.abs(o.a - d.a) < 0.02 || Math.abs(Math.abs(o.a - d.a) - Math.PI / 2) < 0.02) === i);
+              const curA = ((ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+              const ix = uniq.findIndex(d => Math.abs(d.a - curA) < 0.02 || Math.abs(Math.abs(d.a - curA) - Math.PI / 2) < 0.02);
+              if (uniq.length) ang = uniq[(ix + 1) % uniq.length].a;
+            }
+            v2.request(); return true;
+          }
+          if (e.key === 'Backspace') { pts.length = 0; dragFrom = null; v2.request(); return true; }
+          return false;
+        }
         if (e.key === 'Enter' && mode === 'poly' && pts.length >= 3) { finish(); return true; }
         if (e.key === 'Backspace') { pts.pop(); v2.request(); return true; }
         return false;
@@ -419,6 +465,22 @@ export async function mount(root, app, stepId, modelSection = null) {
       draw(g, v) {
         let show = pts.slice();
         if (mode === 'rect') { if (pts.length === 2 && cur) show = rect3(pts[0], pts[1], cur); else if (cur) show.push(cur); }
+        else if (mode === 'box') {
+          // preview the alignment before the first click: the edge under the cursor
+          if (!pts.length && cur) {
+            const ed = v.mouse && ctx.edgeAt(cur);
+            if (ed) { pathPoly(g, v, [ed.a, ed.b], false); g.strokeStyle = '#5ad1ff'; g.lineWidth = 3; g.stroke(); }
+          }
+          if (pts.length === 1 && edge) { pathPoly(g, v, [edge.a, edge.b], false); g.strokeStyle = '#5ad1ff'; g.lineWidth = 3; g.stroke(); }
+          if (pts.length === 1 && cur) {
+            show = alignedBox(pts[0], cur, ang);
+            const [x, y] = v.w2s(cur[0], cur[1]);
+            g.fillStyle = '#fff'; g.font = '12px sans-serif';
+            g.fillText(`${fmt(dist2(show[0], show[1]), 2)} × ${fmt(dist2(show[1], show[2]), 2)} m`, x + 12, y + 18);
+            pathPoly(g, v, show, true); g.fillStyle = 'rgba(255,208,74,.15)'; g.fill(); g.strokeStyle = '#ffd04a'; g.lineWidth = 2; g.stroke();
+            show = [];
+          }
+        }
         else if (mode === 'circle') { if (pts.length === 1 && cur) show = circlePts(pts[0], dist2(pts[0], cur)); }
         else if (cur) show.push(cur);
         if (show.length) {

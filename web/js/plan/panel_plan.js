@@ -7,7 +7,7 @@ import { post, put, api } from '../api.js';
 import { MODULE_TEMPLATES, SURFACE_COLORS } from './data.js';
 import { layout, optimizeOffset } from './layout.js';
 import { defaultBuilding, topOf, roofHeightAt, ROOF_TYPES } from './buildings.js';
-import { xy2st, pip, uid, centroid, clipHalf, polyArea, dist2, longestEdgeAngle, D2R, R2D, st2xyz } from './geom.js';
+import { xy2st, pip, uid, centroid, clipHalf, polyArea, dist2, longestEdgeAngle, D2R, R2D, st2xyz, edgeNear, gridFrame, nearestQuarter } from './geom.js';
 import { pathPoly } from './view2d.js';
 import { surfaceAt, obstacleTool, obstacleCard } from './panel_surfaces.js';
 
@@ -36,13 +36,18 @@ addStrings({
   pl_orient: ['Orientation', 'Ausrichtung'], portrait: ['Portrait', 'Hochkant'], landscape: ['Landscape', 'Quer'],
   pl_tilt: ['Module tilt', 'Modulneigung'], pl_az: ['Facing (azimuth)', 'Ausrichtung (Azimut)'], pl_angle: ['Row angle', 'Reihenwinkel'],
   pl_rowgap: ['Row gap', 'Reihenabstand'], pl_colgap: ['Module gap', 'Modulabstand'], pl_edgegap: ['Edge distance', 'Randabstand'],
-  pl_obgap: ['Distance to obstacles', 'Abstand zu Hindernissen'], pl_wide: ['Modules per table (0 = endless)', 'Module pro Tisch (0 = endlos)'],
-  pl_tablegap: ['Gap between tables', 'Abstand zwischen Tischen'], pl_high: ['Module rows per table', 'Modulreihen pro Tisch'],
+  pl_obgap: ['Distance to obstacles', 'Abstand zu Hindernissen'], pl_wide: ['Gap every … modules across (0 = none)', 'Lücke alle … Module quer (0 = keine)'],
+  pl_tablegap: ['Gap width across', 'Lückenbreite quer'],
+  pl_tall: ['Gap every … rows (0 = none)', 'Lücke alle … Reihen (0 = keine)'], pl_blockgap: ['Gap width between rows', 'Lückenbreite zwischen Reihen'],
+  pl_gaps: ['Gaps in the array', 'Lücken im Modulfeld'],
+  pl_gaps_hint: ['Leaves a gap of the given width after every x modules along the row and after every y rows (e.g. for walkways or table ends).', 'Lässt nach je x Modulen in der Reihe und nach je y Reihen eine Lücke der angegebenen Breite (z. B. für Wartungswege oder Tischenden).'],
+  pl_fill_box: ['Draw module area (frame)', 'Modulfeld aufziehen (Rahmen)'], pl_fill_poly: ['Draw module area (polygon)', 'Modulfeld zeichnen (Polygon)'],
+  pl_align_hint: ['Click the roof edge the rows should follow. Enter takes the longest edge, Esc cancels.', 'Die Dachkante anklicken, der die Reihen folgen sollen. Enter nimmt die längste Kante, Esc bricht ab.'], pl_high: ['Module rows per table', 'Modulreihen pro Tisch'],
   pl_standoff: ['Height above surface', 'Höhe über Fläche'], pl_target: ['Limit to power (0 = off)', 'Auf Leistung begrenzen (0 = aus)'],
   pl_shade_angle: ['Limit sun angle (auto gap)', 'Grenz-Sonnenwinkel (Auto-Abstand)'], pl_auto: ['auto', 'auto'],
-  pl_align: ['Align to edge', 'An Kante ausrichten'], pl_rot90: ['Rotate 90°', 'Um 90° drehen'],
+  pl_align: ['Align to roof edge…', 'An Dachkante ausrichten…'], pl_rot90: ['Rotate 90°', 'Um 90° drehen'],
   pl_edit_mods: ['Add / remove single modules', 'Einzelne Module entfernen / hinzufügen'],
-  pl_edit_hint: ['Click modules to remove or restore them (dashed = removed). Drag a box to remove many, Shift + box restores. Esc ends.', 'Module anklicken zum Entfernen oder Wiederherstellen (gestrichelt = entfernt). Rahmen ziehen entfernt viele, Umschalt + Rahmen stellt wieder her. Esc beendet.'],
+  pl_edit_hint: ['Click modules to remove or restore them (dashed = removed). Drag a frame to remove many, Shift + frame restores. The frame runs along the module rows (Alt: map north). Esc ends.', 'Module anklicken zum Entfernen oder Wiederherstellen (gestrichelt = entfernt). Rahmen ziehen entfernt viele, Umschalt + Rahmen stellt wieder her. Der Rahmen läuft entlang der Modulreihen (Alt: Kartennord). Esc beendet.'],
   pl_split: ['Split', 'Teilen'], pl_split_hint: ['Draw a line across the array to split it.', 'Linie quer durch das Feld ziehen, um es zu teilen.'],
   pl_combine: ['Combine with…', 'Verbinden mit…'], pl_combine_none: ['No other array on this surface.', 'Kein anderes Feld auf dieser Fläche.'],
   pl_reset_pos: ['Best position', 'Beste Position'], pl_restore_all: ['Restore removed modules', 'Entfernte Module wiederherstellen'],
@@ -135,10 +140,26 @@ function defaultMountFor(ctx, S) {
   return id;
 }
 // row direction for tilted tables: perpendicular to the longest edge, the side closest to the wanted azimuth (grid deg)
-function edgeAzimuth(S, want) {
-  const a = longestEdgeAngle(S.outline.map(p => [p[0], p[1]]));
+function edgeAzimuth(S, want) { return azimuthFromEdge(longestEdgeAngle(S.outline.map(p => [p[0], p[1]])), want); }
+// facing azimuth (grid deg) perpendicular or parallel to a top-view edge direction a (rad), closest to want
+function azimuthFromEdge(a, want) {
   const cands = [0, 90, 180, 270].map(k => ((90 - a * R2D) + k + 720) % 360);
   return cands.reduce((b, c) => (Math.abs(((c - want + 540) % 360) - 180) < Math.abs(((b - want + 540) % 360) - 180) ? c : b));
+}
+// row angle (deg, in the surface plane) of a parallel array whose rows run along the top-view direction ang (rad)
+function angleFromEdge(S, ang, at, ref = 0) {
+  const p = at || [S.outline[0][0], S.outline[0][1]];
+  const a = xy2st(S, p[0], p[1]), b = xy2st(S, p[0] + Math.cos(ang), p[1] + Math.sin(ang));
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6) return ref;   // edge seen end-on (facade)
+  return Math.round(nearestQuarter(Math.atan2(b[1] - a[1], b[0] - a[0]) * R2D, ref) * 10) / 10;
+}
+// turn an array so its rows follow a top-view edge direction
+function alignToDir(ctx, S, x, ang, at) {
+  const m = ctx.store.mount(x.mount);
+  if (m.type === 'parallel') x.angle = angleFromEdge(S, ang, at, S.tilt < 7 ? (x.angle || 0) : 0);
+  else x.azimuth = Math.round(azimuthFromEdge(ang, x.azimuth ?? (m.type === 'eastwest' ? 90 - ctx.conv : 180 - ctx.conv)) * 10) / 10;
+  delete x.anchor; delete x.shift;
+  reopt(ctx, x);
 }
 // best grid offset unless the user positioned the array by hand
 function reopt(ctx, x) {
@@ -146,7 +167,7 @@ function reopt(ctx, x) {
   const S = ctx.store.surface(x.surface); if (!S) return;
   x.gshift = optimizeOffset(S, Object.assign({}, x, { gshift: null }), ctx.store.mount(x.mount), ctx.store.module(x.module), { obstacles: ctx.store.obstaclesOf(S.id) });
 }
-export function newFormation(ctx, S, zone) {
+export function newFormation(ctx, S, zone, edgeAng = null, at = null) {
   const P = ctx.store.plan;
   const mount = ctx.store.mount(defaultMountFor(ctx, S));
   const f = { id: uid('f'), name: 'F' + (P.formations.reduce((m, x) => Math.max(m, +(x.name || '').replace(/\D/g, '') || 0), 0) + 1), surface: S.id, module: P.defaults.module, mount: mount.id, removed: [], angle: 0 };
@@ -154,6 +175,7 @@ export function newFormation(ctx, S, zone) {
   if (mount.type === 'parallel') { if (S.tilt < 7) f.angle = Math.round(longestEdgeAngle(S.st) * R2D * 10) / 10; }
   else if (mount.type === 'south') f.azimuth = Math.round(edgeAzimuth(S, 180 - ctx.conv) * 10) / 10;
   else f.azimuth = Math.round(edgeAzimuth(S, 90 - ctx.conv) * 10) / 10;
+  if (edgeAng !== null) return alignToDir(ctx, S, f, edgeAng, at), f;   // rows follow the drawn frame
   reopt(ctx, f);
   return f;
 }
@@ -164,15 +186,37 @@ function fillSurface(ctx, S) {
   if (!L || !L.cells.length) toast(t('pl_count', '', { n: 0, kwp: 0 }), 'err');
   ctx.select({ kind: 'formation', id: f.id });
 }
-function drawArea(ctx) {
+function drawArea(ctx, mode = 'box') {
   ctx.setMode('2d');
-  ctx.drawTool('poly', (pts) => {
-    const S = surfaceAt(ctx, centroid(pts));
+  ctx.drawTool(mode, (pts, ang) => {
+    const c = centroid(pts), S = surfaceAt(ctx, c);
     if (!S) { toast(t('sf_no_surface_here'), 'err'); return; }
-    const f = newFormation(ctx, S, pts.map(q => xy2st(S, q[0], q[1])));
+    // polygon: rows follow the roof edge nearest to the first corner; frame: rows follow the frame
+    let dir = ang;
+    if (dir === undefined) { const ed = edgeNear(pts[0], [S.outline.map(p => [p[0], p[1]])]); dir = ed ? ed.ang : null; }
+    const f = newFormation(ctx, S, pts.map(q => xy2st(S, q[0], q[1])), dir ?? null, c);
     ctx.store.commit(P => P.formations.push(f), 'module area');
     ctx.select({ kind: 'formation', id: f.id });
-  }, { hint: t('pl_area_hint') + ' ' + t('hint_poly') });
+  }, { hint: t('pl_area_hint') + ' ' + t(mode === 'box' ? 'hint_box' : 'hint_poly') });
+}
+// click the roof edge the rows should follow (Enter: longest edge of the surface)
+function edgeAlignTool(ctx, f) {
+  ctx.setMode('2d');
+  const S = ctx.store.surface(f.surface); if (!S) return;
+  const own = [S.outline.map(p => [p[0], p[1]])], polys = ctx.edgePolys();
+  let cur = null;
+  const pick = (p) => edgeNear(p, own, 25 / ctx.v2.scale) || ctx.edgeAt(p, polys);
+  const apply = (ang, at) => { ctx.setTool(ctx.selectTool()); updF(ctx, f, x => alignToDir(ctx, S, x, ang, at), 'align'); };
+  ctx.setTool({
+    name: 'align', hint: t('pl_align_hint'),
+    down(p, e) { if (e.button !== 0) return; const ed = pick(p); if (ed) apply(ed.ang, p); },
+    move(p) { cur = p; ctx.v2.request(); },
+    key(e) { if (e.key === 'Enter') { apply(longestEdgeAngle(own[0]), null); return true; } return false; },
+    draw(g, v) {
+      const ed = cur && pick(cur);
+      if (ed) { pathPoly(g, v, [ed.a, ed.b], false); g.strokeStyle = '#5ad1ff'; g.lineWidth = 4; g.stroke(); }
+    },
+  });
 }
 function fillAll(ctx) {
   const { store } = ctx;
@@ -196,9 +240,16 @@ function updF(ctx, f, fn, label) { ctx.store.commit(P => { const x = P.formation
 
 function toggleTool(ctx, f) {
   let box = null;
+  // the frame runs along the module rows: corners in grid coordinates of the array (Alt: map axes)
+  const frameOf = (alt) => { if (alt) return null; const A = ctx.layoutOf(f, { all: true }); return A ? gridFrame(A.cells) : null; };
+  const boxPoly = () => {
+    if (!box.F) return [box.a, [box.b[0], box.a[1]], box.b, [box.a[0], box.b[1]]];
+    const a = box.F.toG(box.a), b = box.F.toG(box.b);
+    return [a, [b[0], a[1]], b, [a[0], b[1]]].map(box.F.fromG);
+  };
   ctx.setTool({
     name: 'toggle', hint: t('pl_edit_hint'),
-    down(p, e) { if (e.button === 0) box = { a: p, b: p, shift: e.shiftKey }; },
+    down(p, e) { if (e.button === 0) box = { a: p, b: p, shift: e.shiftKey, F: frameOf(e.altKey) }; },
     move(p) { if (box) { box.b = p; ctx.v2.request(); } },
     up(p) {
       if (!box) return;
@@ -208,14 +259,14 @@ function toggleTool(ctx, f) {
         const c = A.cells.find(q => pip(p[0], p[1], q.corners));
         if (c) updF(ctx, f, x => { const r = new Set(x.removed || []); r.has(c.key) ? r.delete(c.key) : r.add(c.key); x.removed = [...r]; }, 'toggle module');
       } else {
-        const x0 = Math.min(box.a[0], box.b[0]), x1 = Math.max(box.a[0], box.b[0]), y0 = Math.min(box.a[1], box.b[1]), y1 = Math.max(box.a[1], box.b[1]);
-        const keys = A.cells.filter(c => c.center[0] >= x0 && c.center[0] <= x1 && c.center[1] >= y0 && c.center[1] <= y1).map(c => c.key);
+        const poly = boxPoly();
+        const keys = A.cells.filter(c => pip(c.center[0], c.center[1], poly)).map(c => c.key);
         const restore = box.shift;
         updF(ctx, f, x => { const r = new Set(x.removed || []); keys.forEach(k => restore ? r.delete(k) : r.add(k)); x.removed = [...r]; }, 'toggle modules');
       }
       box = null; ctx.v2.request();
     },
-    draw(g, v) { if (box) { pathPoly(g, v, [box.a, [box.b[0], box.a[1]], box.b, [box.a[0], box.b[1]]]); g.strokeStyle = box.shift ? '#43c47f' : '#ff6b6b'; g.setLineDash([4, 3]); g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); } },
+    draw(g, v) { if (box) { pathPoly(g, v, boxPoly()); g.strokeStyle = box.shift ? '#43c47f' : '#ff6b6b'; g.setLineDash([4, 3]); g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); } },
     pick3d(h) { if (h?.kind === 'module' && h.fid === f.id) updF(ctx, f, x => { x.removed = [...new Set([...(x.removed || []), h.key])]; }, 'remove module'); },
   });
 }
@@ -299,8 +350,11 @@ function formationCard(ctx, f) {
     field(t('pl_edgegap'), o, 'edgeGap', { unit: 'm', step: 0.05, onchange: set('edgeGap', Number) }),
     field(t('pl_obgap'), o, 'obstacleGap', { unit: 'm', step: 0.05, onchange: set('obstacleGap', Number) }),
     field(t('pl_standoff'), o, 'standoff', { unit: 'm', step: 0.05, onchange: set('standoff', Number) }),
+    el('div.dim', { style: { fontSize: '11px', marginTop: '4px' }, title: t('pl_gaps_hint') }, t('pl_gaps') + ' ⓘ'),
     field(t('pl_wide'), o, 'modulesWide', { step: 1, min: 0, onchange: set('modulesWide', v => Math.max(0, Math.round(+v || 0))) }),
-    o.modulesWide > 0 ? field(t('pl_tablegap'), o, 'tableGap', { unit: 'm', step: 0.05, onchange: set('tableGap', Number) }) : null,
+    o.modulesWide > 0 ? field(t('pl_tablegap'), Object.assign(o, { tableGap: o.tableGap ?? (tilted ? 0.5 : 0.3) }), 'tableGap', { unit: 'm', step: 0.05, min: 0, onchange: set('tableGap', Number) }) : null,
+    field(t('pl_tall'), Object.assign(o, { rowsPerBlock: o.rowsPerBlock || 0 }), 'rowsPerBlock', { step: 1, min: 0, onchange: set('rowsPerBlock', v => Math.max(0, Math.round(+v || 0))) }),
+    o.rowsPerBlock > 0 ? field(t('pl_blockgap'), Object.assign(o, { blockGap: o.blockGap ?? (tilted ? Math.round(((L.rowGap || 0) + 1) * 100) / 100 : 0.3) }), 'blockGap', { unit: 'm', step: 0.05, min: 0, onchange: set('blockGap', Number) }) : null,
     field(t('pl_target'), o, 'targetKwp', { unit: 'kWp', step: 0.1, onchange: set('targetKwp', Number) }),
   ];
   return el('div.card.col', {},
@@ -311,8 +365,7 @@ function formationCard(ctx, f) {
     ...fields,
     el('div.row.wrap', { style: { gap: '4px' } },
       el('button.btn.small' + (ctx.tool?.name === 'toggle' ? '.on' : ''), { onclick: () => ctx.tool?.name === 'toggle' ? ctx.setTool(ctx.selectTool()) : toggleTool(ctx, f) }, '✎ ' + t('pl_edit_mods')),
-      tilted ? el('button.btn.small', { onclick: () => updF(ctx, f, x => { x.azimuth = edgeAzimuth(S, x.azimuth ?? 180); delete x.anchor; delete x.shift; reopt(ctx, x); }, 'align') }, '⊥ ' + t('pl_align'))
-        : el('button.btn.small', { onclick: () => updF(ctx, f, x => { x.angle = Math.round(longestEdgeAngle(S.st) * R2D * 10) / 10; delete x.anchor; delete x.shift; reopt(ctx, x); }, 'align') }, '⊥ ' + t('pl_align')),
+      el('button.btn.small' + (ctx.tool?.name === 'align' ? '.on' : ''), { onclick: () => edgeAlignTool(ctx, f), title: t('pl_align_hint') }, '⊥ ' + t('pl_align')),
       el('button.btn.small', { onclick: () => rotateF(ctx, f, 90) }, '⟳ ' + t('pl_rot90')),
       el('button.btn.small', { onclick: () => splitTool(ctx, f) }, '✂ ' + t('pl_split')),
       el('button.btn.small', { onclick: () => combine(ctx, f) }, '⊕ ' + t('pl_combine')),
@@ -338,7 +391,7 @@ async function saveMountPreset(ctx, f, L) {
   const name = await prompt(t('pl_save_mount'), t('name'), L.mount.name + ' (' + f.name + ')');
   if (!name) return;
   const P = L.params;
-  const m = { id: uid('mnt'), maker: ctx.app.settings?.company?.name || 'Custom', name, type: L.mount.type, faces: L.mount.faces, tilt: P.tilt, standoff: P.standoff, colGap: P.colGap, rowGap: P.rowGap, ridgeGap: P.ridgeGap, orient: P.orient, modulesHigh: P.modulesHigh, edgeGap: P.edgeGap, modulesWide: P.modulesWide || 0, tableGap: P.tableGap, u0: L.mount.u0, u1: L.mount.u1, custom: true };
+  const m = { id: uid('mnt'), maker: ctx.app.settings?.company?.name || 'Custom', name, type: L.mount.type, faces: L.mount.faces, tilt: P.tilt, standoff: P.standoff, colGap: P.colGap, rowGap: P.rowGap, ridgeGap: P.ridgeGap, orient: P.orient, modulesHigh: P.modulesHigh, edgeGap: P.edgeGap, modulesWide: P.modulesWide || 0, tableGap: P.tableGap, rowsPerBlock: P.rowsPerBlock || 0, blockGap: P.blockGap, u0: L.mount.u0, u1: L.mount.u1, custom: true };
   await saveLib(ctx, 'mounts', m);
   updF(ctx, f, x => { x.mount = m.id; }, 'mount');
 }
@@ -385,6 +438,7 @@ export async function editMount(ctx, base) {
       src.type !== 'parallel' ? field(t('pl_high'), src, 'modulesHigh', { step: 1 }) : null,
       field(t('pl_edgegap'), src, 'edgeGap', { unit: 'm', step: 0.05 }),
       field(t('pl_wide'), src, 'modulesWide', { step: 1 }), field(t('pl_tablegap'), src, 'tableGap', { unit: 'm', step: 0.05 }),
+      field(t('pl_tall'), src, 'rowsPerBlock', { step: 1 }), field(t('pl_blockgap'), src, 'blockGap', { unit: 'm', step: 0.05 }),
       field(t('lib_u0'), src, 'u0', { unit: 'W/m²K' }), field(t('lib_u1'), src, 'u1', { unit: 'W/m²K·s/m' }));
   };
   draw();
@@ -705,7 +759,9 @@ export function render(ctx, side) {
     const surfSel = ctx.sel?.kind === 'surface' ? sel : null;
     side.append(el('div.col', {},
       el('button.btn' + (surfSel ? '.primary' : ''), { disabled: !surfSel, onclick: () => fillSurface(ctx, surfSel), title: t('pl_fill_hint') }, '▦ ' + t('pl_fill_sel') + (surfSel ? ` (${surfSel.name})` : '')),
-      el('button.btn', { onclick: () => drawArea(ctx) }, '⬠ ' + t('pl_fill_area')),
+      el('div.row', { style: { gap: '4px' } },
+        el('button.btn.grow', { onclick: () => drawArea(ctx, 'box'), title: t('hint_box') }, '⬚ ' + t('pl_fill_box')),
+        el('button.btn.grow', { onclick: () => drawArea(ctx, 'poly'), title: t('hint_poly') }, '⬠ ' + t('pl_fill_poly'))),
       el('button.btn', { onclick: () => fillAll(ctx) }, '⚡ ' + t('pl_fill_all')),
       el('div.dim', { style: { fontSize: '11px' } }, t('pl_fill_hint'))));
     if (ctx.sel?.kind === 'formation' && sel) side.append(formationCard(ctx, sel));
@@ -778,7 +834,8 @@ export function tools(ctx) {
   if (ctx.tool?.name === 'draw-scan') return [ctx.toolButton(t('pl_finish_scan'), 'Enter', 'draw-scan', ctx.tool.finish)];
   if (ctx.modelSection) return [];
   return [
-    ctx.toolButton('▦', t('pl_fill_area'), 'draw-poly', () => drawArea(ctx)),
+    ctx.toolButton('⬚', t('pl_fill_box'), 'draw-box', () => drawArea(ctx, 'box')),
+    ctx.toolButton('▦', t('pl_fill_poly'), 'draw-poly', () => drawArea(ctx, 'poly')),
     ctx.toolButton('⬒', t('pl_buildings') + ': ' + t('pl_draw_rect'), 'draw-rect', () => { switchTab(ctx, 'buildings'); drawBuilding(ctx, 'rect'); }),
     ctx.sel?.kind === 'formation' ? ctx.toolButton('✎', t('pl_edit_mods'), 'toggle', () => ctx.tool?.name === 'toggle' ? ctx.setTool(ctx.selectTool()) : toggleTool(ctx, ctx.selected())) : null,
   ].filter(Boolean);
