@@ -176,4 +176,22 @@ ok('module frame runs along the rows of a turned array', () => {
   assert.ok(Math.abs(F.ang * 180 / Math.PI - 25) < 1e-6);
   for (const c of L.cells) { const g = F.toG(c.center); const h = F.hull.map(F.toG); assert.ok(g[0] >= h[0][0] - 1e-6 && g[0] <= h[1][0] + 1e-6); }
 });
+ok('every mounting preset fills a flat area', () => {
+  const ids = new Set();
+  for (const m of MOUNTS) {
+    assert.ok(!ids.has(m.id), 'duplicate id ' + m.id); ids.add(m.id);
+    assert.ok(['parallel', 'south', 'eastwest'].includes(m.type), m.id);
+    if (m.faces.every(c => c === 'facade')) continue;
+    const L = layout(flat(40, 30), { removed: [], azimuth: m.azimuth ?? (m.type === 'eastwest' ? 90 : 180) }, m, MODULES[0]);
+    assert.ok(L.cells.length > 50, `${m.id}: ${L.cells.length}`);
+    assert.ok(Math.abs(L.cells[0].tilt - (m.tilt || 0)) < 0.5, m.id);
+    const az = new Set(L.cells.map(c => Math.round(c.az)));
+    if (m.type === 'eastwest') assert.ok(az.has(90) && az.has(270), m.id);
+  }
+  assert.ok(MOUNTS.filter(m => m.type === 'eastwest').length >= 15);
+});
+ok('vertical east/west fence faces east', () => {
+  const m = mount('gen-vertical-ew'), L = layout(flat(40, 30), { removed: [], azimuth: m.azimuth }, m, MODULES[0]);
+  assert.ok(L.cells.every(c => Math.abs(c.tilt - 90) < 0.5 && Math.round(c.az) === 90));
+});
 console.log(`${n} tests passed`);
