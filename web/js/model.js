@@ -33,6 +33,8 @@ addStrings({
 });
 
 export async function mount(root, app, stepId, section) {
+  // read the section from the address too, so the tabs work even if an older main.js is still loaded
+  section = section || (location.hash.match(/^#\/p\/[\w-]+\/model\/(\w+)/) || [])[1];
   if (section === 'layers' || section === 'buildings') {
     const planner = await import('./planner.js');
     return planner.mount(root, app, 'plan', section);

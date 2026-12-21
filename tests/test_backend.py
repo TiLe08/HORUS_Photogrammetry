@@ -216,6 +216,13 @@ class ApiTest(unittest.TestCase):
         gi = (Path(__file__).resolve().parents[1] / ".gitignore").read_text()
         self.assertIn("workspace/", gi)
 
+    def test_ui_files_are_revalidated_after_updates(self):
+        c = TestClient(app)
+        r = c.get("/js/model.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers.get("cache-control"), "no-cache")
+        self.assertIsNone(c.get("/vendor/three/build/three.module.js").headers.get("cache-control"))
+
 
 if __name__ == "__main__":
     unittest.main()
