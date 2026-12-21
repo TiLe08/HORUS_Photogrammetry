@@ -180,12 +180,12 @@ def op_smooth(mesh: Mesh, iterations: int = 5, lam: float = 0.5, mu: float = -0.
         movable[np.unique(out.F[fm])] = True
     if preserve_boundary:
         movable &= ~boundary_vertices(out)
-    V = out.V.copy()
+    V = out.V
     for _ in range(int(iterations)):
         for f in (lam, mu):
             d = L @ V - V
-            V[movable] += f * d[movable]
-    out.V = V
+            d *= f
+            np.add(V, d, out=V, where=movable[:, None])
     return out
 
 
@@ -203,12 +203,15 @@ def boundary_vertices(mesh: Mesh) -> np.ndarray:
 def components(mesh: Mesh) -> np.ndarray:
     """Connected component label per face (via shared vertices)."""
     nF = len(mesh.F)
-    rows = np.repeat(np.arange(nF), 3)
-    cols = mesh.F.reshape(-1)
-    B = sp.coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(nF, len(mesh.V))).tocsr()
-    # face graph through vertices: faces connected if they share a vertex (vertex nodes as bridge)
-    G = sp.bmat([[None, B], [B.T, None]]).tocsr()
-    n, lab = sp.csgraph.connected_components(G, directed=False)
+    # Faces come first, each with exactly three edges to vertex nodes. SciPy
+    # traverses both directions for directed=False, so omit the reverse edges.
+    size = nF + len(mesh.V)
+    dtype = np.int32 if max(size, 3 * nF) <= np.iinfo(np.int32).max else np.int64
+    indptr = np.full(size + 1, 3 * nF, dtype=dtype)
+    indptr[:nF] = np.arange(nF, dtype=dtype) * 3
+    indices = mesh.F.ravel().astype(dtype, copy=False) + nF
+    graph = sp.csr_matrix((np.ones(len(indices), bool), indices, indptr), shape=(size, size))
+    _, lab = sp.csgraph.connected_components(graph, directed=False)
     return lab[:nF]
 
 

@@ -2,7 +2,7 @@
 so geometric operations (smoothing, cropping, deletion) keep the photo texture intact.
 Coordinates are project-local metres: x east, y north, z up."""
 from __future__ import annotations
-import io, json, struct
+import io, json, re, struct
 from dataclasses import dataclass, field
 from pathlib import Path
 import numpy as np
@@ -39,7 +39,10 @@ class Mesh:
         n = np.cross(b - a, c - a)
         vn = np.zeros_like(self.V)
         for i in range(3):
-            np.add.at(vn, self.F[:, i], n)
+            # One-dimensional scatter avoids NumPy's slower row-wise path
+            # while retaining the exact accumulation order for each coordinate.
+            for axis in range(3):
+                np.add.at(vn[:, axis], self.F[:, i], n[:, axis])
         return vn / np.maximum(np.linalg.norm(vn, axis=1), 1e-12)[:, None]
 
     def submesh(self, keep: np.ndarray) -> "Mesh":
@@ -58,73 +61,101 @@ class Mesh:
     # ---- persistence -------------------------------------------------------------------------
     def save_npz(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        arrays = {"V": self.V.astype(np.float64), "F": self.F.astype(np.int32)}
+        arrays = {"V": self.V.astype(np.float64, copy=False), "F": self.F.astype(np.int32, copy=False)}
         if self.textured:
-            arrays |= {"UV": self.UV.astype(np.float32), "FT": self.FT.astype(np.int32)}
+            arrays |= {"UV": self.UV.astype(np.float32, copy=False), "FT": self.FT.astype(np.int32, copy=False)}
         if self.M is not None:
-            arrays["M"] = self.M.astype(np.int16)
+            arrays["M"] = self.M.astype(np.int16, copy=False)
         tmp = path.with_suffix(".tmp.npz")
         np.savez(tmp, **arrays, materials=np.frombuffer(json.dumps(self.materials).encode(), np.uint8))
         tmp.replace(path)
 
     @classmethod
     def load_npz(cls, path: Path) -> "Mesh":
-        z = np.load(path)
-        mats = json.loads(bytes(z["materials"]).decode()) if "materials" in z else []
-        return cls(z["V"], z["F"], z["UV"] if "UV" in z else None, z["FT"] if "FT" in z else None,
-                   z["M"] if "M" in z else None, mats)
+        with np.load(path) as z:
+            mats = json.loads(bytes(z["materials"]).decode()) if "materials" in z.files else []
+            return cls(z["V"], z["F"], z["UV"] if "UV" in z.files else None, z["FT"] if "FT" in z.files else None,
+                       z["M"] if "M" in z.files else None, mats)
 
 
 # ---- OBJ -------------------------------------------------------------------------------------
+_OBJ_BATCH = 32768
+# Validate whole rows before fromstring, which can silently stop at unexpected input.
+_PAIR_TRIANGLE = re.compile(r"\s*\d{1,10}/\d{1,10}(?:\s+\d{1,10}/\d{1,10}){2}\s*", re.ASCII)
+
+
+def _face_block(rows, materials):
+    """Bulk parse ODM triangles. Keep the general OBJ path for mixed faces and polygons."""
+    if all(_PAIR_TRIANGLE.fullmatch(row) for row in rows):
+        pairs = np.fromstring(" ".join(rows).replace("/", " "), dtype=np.int64, sep=" ")
+        pairs = pairs.reshape(len(rows), 3, 2)
+        return pairs[:, :, 0], pairs[:, :, 1], np.asarray(materials, np.int16)
+
+    vertices, textures, ids = [], [], []
+    for row, material in zip(rows, materials):
+        corners = [p.split("/") for p in row.split()]
+        for k in range(1, len(corners) - 1):
+            for corner in (corners[0], corners[k], corners[k + 1]):
+                vertices.append(corner[0])
+                textures.append(corner[1] if len(corner) > 1 and corner[1] else "0")
+            ids.append(material)
+    return (np.asarray(vertices, np.int64).reshape(-1, 3),
+            np.asarray(textures, np.int64).reshape(-1, 3), np.asarray(ids, np.int16))
+
+
+def _obj_indices(blocks, size):
+    out = np.empty((sum(len(block) for block in blocks), 3), np.int32)
+    start = 0
+    for block in blocks:
+        out[start:start + len(block)] = np.where(block > 0, block - 1, block + size)
+        start += len(block)
+    return out
+
+
 def read_obj(path: Path) -> Mesh:
-    """Fast OBJ reader for ODM textured models (v, vt, f v/vt[/vn], usemtl, mtllib)."""
+    """Stream OBJ records in batches so only numeric arrays scale with mesh size."""
     path = Path(path)
-    text = path.read_text(encoding="utf-8", errors="replace")
-    v_lines, vt_lines, f_tokens, mats_order, face_mat = [], [], [], [], []
-    cur = -1
-    mtl_files = []
-    for line in text.splitlines():
-        if not line:
-            continue
-        c0 = line[0]
-        if c0 == "v":
-            c1 = line[1]
-            if c1 == " ":
-                v_lines.append(line[2:])
-            elif c1 == "t":
-                vt_lines.append(line[3:])
-        elif c0 == "f":
-            f_tokens.append(line[2:])
-            face_mat.append(cur)
-        elif line.startswith("usemtl"):
-            name = line[7:].strip()
-            if name not in mats_order:
-                mats_order.append(name)
-            cur = mats_order.index(name)
-        elif line.startswith("mtllib"):
-            mtl_files.append(line[7:].strip())
-    V = np.array(" ".join(v_lines).split(), np.float64).reshape(-1, 3) if v_lines else np.zeros((0, 3))
-    if V.shape[1] != 3:
-        V = V[:, :3]
-    UV = np.array(" ".join(l.split()[0] + " " + l.split()[1] for l in vt_lines).split(), np.float32).reshape(-1, 2) \
-        if vt_lines else None
-    F, FT, M = [], [], []
-    tri_v, tri_t, tri_m = [], [], []
-    for toks, m in zip(f_tokens, face_mat):
-        parts = toks.split()
-        vi = [p.split("/") for p in parts]
-        for k in range(1, len(vi) - 1):       # fan triangulation for polygons
-            for p in (vi[0], vi[k], vi[k + 1]):
-                tri_v.append(p[0])
-                tri_t.append(p[1] if len(p) > 1 and p[1] else "0")
-            tri_m.append(m)
-    F = np.array(tri_v, np.int64).reshape(-1, 3)
-    F = np.where(F > 0, F - 1, F + len(V)).astype(np.int32)
-    FT = None
-    if UV is not None:
-        FT = np.array(tri_t, np.int64).reshape(-1, 3)
-        FT = np.where(FT > 0, FT - 1, FT + len(UV)).astype(np.int32)
-    M = np.array(tri_m, np.int16)
+    vertices, textures, faces = [], [], []
+    v_rows, vt_rows, f_rows, face_mat = [], [], [], []
+    mats_order, mtl_files = [], []
+    cur = 0
+
+    def flush():
+        if v_rows:
+            vertices.append(np.array(" ".join(v_rows).split(), np.float64).reshape(-1, 3))
+            v_rows.clear()
+        if vt_rows:
+            textures.append(np.array([row.split()[:2] for row in vt_rows], np.float32).reshape(-1, 2))
+            vt_rows.clear()
+        if f_rows:
+            faces.append(_face_block(f_rows, face_mat))
+            f_rows.clear()
+            face_mat.clear()
+
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for i, line in enumerate(stream, 1):
+            if line.startswith("v "):
+                v_rows.append(line[2:])
+            elif line.startswith(("vt ", "vt\t")):
+                vt_rows.append(line[3:])
+            elif line.startswith(("f ", "f\t")):
+                f_rows.append(line[2:])
+                face_mat.append(cur)
+            elif line.startswith("usemtl"):
+                name = line[7:].strip()
+                if name not in mats_order:
+                    mats_order.append(name)
+                cur = mats_order.index(name)
+            elif line.startswith("mtllib"):
+                mtl_files.append(line[7:].strip())
+            if i % _OBJ_BATCH == 0:
+                flush()
+    flush()
+    V = np.concatenate(vertices) if vertices else np.zeros((0, 3))
+    UV = np.concatenate(textures) if textures else None
+    F = _obj_indices([f[0] for f in faces], len(V))
+    FT = _obj_indices([f[1] for f in faces], len(UV)) if UV is not None else None
+    M = np.concatenate([f[2] for f in faces]) if faces else np.empty(0, np.int16)
     materials = []
     tex_map = {}
     for mf in mtl_files:
@@ -139,8 +170,6 @@ def read_obj(path: Path) -> Mesh:
                     tex_map[name] = str((mp.parent / line.split(None, 1)[1].strip()).resolve())
     for name in mats_order or ["default"]:
         materials.append({"name": name, "texture": tex_map.get(name)})
-    if (M < 0).any():
-        M[M < 0] = 0
     return Mesh(V, F, UV, FT, M, materials)
 
 
@@ -227,7 +256,7 @@ def to_glb(parts: list[dict], y_up: bool = True, extras: dict | None = None) -> 
                 key = Fv * (len(mesh.UV) + 1) + Ft
                 uk, inv = np.unique(key, return_inverse=True)
                 vi, ti = uk // (len(mesh.UV) + 1), uk % (len(mesh.UV) + 1)
-                uv = mesh.UV[ti].astype(np.float32).copy()
+                uv = mesh.UV[ti].astype(np.float32, copy=False)
                 uv[:, 1] = 1 - uv[:, 1]
             else:
                 uk, inv = np.unique(Fv, return_inverse=True)
@@ -241,8 +270,7 @@ def to_glb(parts: list[dict], y_up: bool = True, extras: dict | None = None) -> 
                      "NORMAL": add_acc(N.astype(np.float32), 5126, "VEC3", 34962)}
             if uv is not None:
                 attrs["TEXCOORD_0"] = add_acc(uv, 5126, "VEC2", 34962)
-            idx = inv.astype(np.uint32)
-            ia = add_acc(idx, 5125, "SCALAR", 34963)
+            ia = add_acc(inv.astype(np.uint32), 5125, "SCALAR", 34963)
             mat = {"name": f"{part.get('name', 'mesh')}_{mi}", "doubleSided": True,
                    "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0}}
             if uv is not None:
@@ -273,10 +301,10 @@ def to_glb(parts: list[dict], y_up: bool = True, extras: dict | None = None) -> 
     if extras:
         gltf["extras"] = extras
     js = _pad(json.dumps(gltf, separators=(",", ":")).encode(), b" ")
-    binb = b"".join(bin_chunks)
-    total = 12 + 8 + len(js) + 8 + len(binb)
-    return (struct.pack("<III", 0x46546C67, 2, total) + struct.pack("<II", len(js), 0x4E4F534A) + js
-            + struct.pack("<II", len(binb), 0x004E4942) + binb)
+
+    total = 12 + 8 + len(js) + 8 + offset
+    header = struct.pack("<IIIII", 0x46546C67, 2, total, len(js), 0x4E4F534A)
+    return b"".join([header, js, struct.pack("<II", offset, 0x004E4942), *bin_chunks])
 
 
 def texture_jpeg(path: str | None, max_size: int = 4096, quality: int = 88) -> bytes | None:

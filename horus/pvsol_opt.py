@@ -43,12 +43,7 @@ def planarize(V: np.ndarray, F: np.ndarray, surfaces: list, tol: float = 0.10, s
     V = V.copy()
     nV = len(V)
     # vertex normals to avoid snapping walls of a chimney onto the roof plane
-    a, b, c = (V[F[:, i]] for i in range(3))
-    fn = np.cross(b - a, c - a)
-    vn = np.zeros_like(V)
-    for i in range(3):
-        np.add.at(vn, F[:, i], fn)
-    vn /= np.maximum(np.linalg.norm(vn, axis=1), 1e-12)[:, None]
+    vn = Mesh(V, F).vertex_normals()
     claims: list[list[int]] = [[] for _ in range(nV)]
     planes = []
     for s in surfaces:
