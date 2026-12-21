@@ -846,15 +846,42 @@ def make_report(pid: str, body: dict = Body(...)):
 
 
 # ---- static UI -------------------------------------------------------------------------------------
+# The program's own JS and CSS are served under /b/<build>/, where <build> changes whenever any of those
+# files changes. index.html is never cached, so after an update the browser asks for new addresses and
+# cannot run an older model.js or main.js from its cache (that hid the Layers/Buildings tabs in step 2).
+def _build_id() -> str:
+    import hashlib
+    h = hashlib.sha1(VERSION.encode())
+    for f in sorted(list((WEB / "js").rglob("*")) + list((WEB / "css").rglob("*"))):
+        if f.is_file():
+            st = f.stat()
+            h.update(f"{f.relative_to(WEB).as_posix()}:{st.st_size}:{st.st_mtime_ns}".encode())
+    return h.hexdigest()[:12]
+
+
+BUILD = _build_id()
+
+
 @app.get("/")
 def index():
-    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    html = html.replace('"/js/main.js"', f'"/b/{BUILD}/js/main.js"').replace('"/css/app.css"', f'"/b/{BUILD}/css/app.css"')
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/b/{build}/{path:path}")
+def ui_file(build: str, path: str):
+    f = (WEB / path).resolve()
+    if not f.is_relative_to(WEB.resolve()) or not f.is_file() or f.parts[len(WEB.resolve().parts)] not in ("js", "css"):
+        raise HTTPException(404)
+    # the address changes with every change of the files, so a cached copy is always the right one
+    cache = "public, max-age=31536000, immutable" if build == BUILD else "no-cache"
+    media = "text/javascript" if f.suffix in (".js", ".mjs") else None
+    return FileResponse(f, media_type=media, headers={"Cache-Control": cache})
 
 
 class _UIFiles(StaticFiles):
-    """Program files must never come from a stale browser cache after an update: a new model.js with an
-    old main.js shows the Model tabs but cannot open them. "no-cache" still lets the browser reuse a file
-    whose ETag has not changed, so this costs one cheap local check per file."""
+    """Everything else (vendor libraries, icons, old /js/ addresses): revalidate program files, cache vendor."""
 
     async def get_response(self, path, scope):
         r = await super().get_response(path, scope)
